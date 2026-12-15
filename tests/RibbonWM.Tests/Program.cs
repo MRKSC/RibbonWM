@@ -133,13 +133,85 @@ Test("zero duration is an instant transition", () =>
     m.Retarget(new() { [1] = viewport }, 5);
     Assert(m.Sample(5)[1] == viewport && !m.Active(5));
 });
-Test("random insert/focus/reorder/remove sequences preserve layout invariants", () =>
+Test("centered main shows a wide selected window and two complete side windows", () =>
+{
+    var s = Five(); s.Mode = LayoutMode.Centered; s.Focus(3);
+    var p = s.Layout(viewport);
+    Assert(Near(p[3].X + p[3].Width / 2, viewport.X + viewport.Width / 2));
+    Assert(Near(p[3].Width, 2 * p[2].Width) && Near(p[2].Width, p[4].Width));
+    Assert(Near(p[2].X, viewport.X) && Near(p[4].Right, viewport.Right));
+    Assert(p[1].Right < viewport.X && p[5].X > viewport.Right);
+});
+Test("centered navigation makes each selected window the wide main, including strip ends", () =>
+{
+    var s = Five(); s.Mode = LayoutMode.Centered;
+    foreach (var id in new long[] { 1, 2, 3, 4, 5, 3, 1 })
+    {
+        s.Focus(id); var p = s.Layout(viewport);
+        Assert(Near(p[id].X + p[id].Width / 2, viewport.X + viewport.Width / 2));
+        Assert(p.Where(pair => pair.Key != id).All(pair => pair.Value.Width < p[id].Width));
+    }
+});
+Test("switching layouts preserves order and each window's preferred width", () =>
+{
+    var s = Five(); s.Focus(2); s.CycleWidth();
+    var initial = s.Layout(viewport);
+    var order = s.Tiles.Select(t => t.Id).ToArray();
+    s.Mode = LayoutMode.Centered; s.Layout(viewport); s.Focus(4); s.Layout(viewport);
+    s.Mode = LayoutMode.SideBySide; var restored = s.Layout(viewport);
+    Assert(order.SequenceEqual(s.Tiles.Select(t => t.Id)));
+    Assert(initial.All(p => Near(p.Value.Width, restored[p.Key].Width)));
+});
+Test("centered main stays centered when widened and can fill the screen", () =>
+{
+    var s = Five(); s.Mode = LayoutMode.Centered; s.Focus(3);
+    s.CycleWidth(); var wide = s.Layout(viewport);
+    Assert(Near(wide[3].X + wide[3].Width / 2, viewport.X + viewport.Width / 2));
+    s.CycleWidth(); var full = s.Layout(viewport);
+    Assert(Near(full[3].X, viewport.X) && Near(full[3].Width, viewport.Width));
+    Assert(full[2].Right < viewport.X && full[4].X > viewport.Right);
+});
+Test("centered empty, single-window, and small or negative-origin viewports stay valid", () =>
+{
+    var s = new Strip { Mode = LayoutMode.Centered };
+    Assert(s.Layout(viewport).Count == 0 && s.Camera == 0);
+    s.Insert(1);
+    foreach (var v in new[] { viewport, new Rect(-1900, -200, 1800, 900), new Rect(0, 0, 240, 300) })
+    {
+        var r = s.Layout(v)[1];
+        Assert(Near(r.X + r.Width / 2, v.X + v.Width / 2));
+        Assert(r.X >= v.X - .001 && r.Right <= v.Right + .001);
+    }
+    s.Remove(1); Assert(s.Layout(viewport).Count == 0 && s.Camera == 0);
+});
+Test("opening and closing windows in centered mode selects and centers the correct neighbor", () =>
+{
+    var s = Five(); s.Mode = LayoutMode.Centered; s.Focus(3); s.Insert(6);
+    Assert(s.Tiles.Select(t => t.Id).SequenceEqual(new long[] { 1, 2, 3, 6, 4, 5 }));
+    Assert(s.Focused == 6);
+    var added = s.Layout(viewport)[6];
+    Assert(Near(added.X + added.Width / 2, viewport.X + viewport.Width / 2));
+    s.Remove(6); Assert(s.Focused == 4);
+    var neighbor = s.Layout(viewport)[4];
+    Assert(Near(neighbor.X + neighbor.Width / 2, viewport.X + viewport.Width / 2));
+});
+Test("a layout switch during animation starts from the displayed geometry", () =>
+{
+    var s = Five(); s.Focus(3);
+    var motion = new Motion(); motion.Retarget(s.Layout(viewport), 0);
+    var shown = motion.Sample(300);
+    s.Mode = LayoutMode.Centered; var target = s.Layout(viewport);
+    motion.Retarget(target, 300, displayed: shown);
+    Assert(shown.All(p => motion.Sample(300)[p.Key] == p.Value));
+    Assert(target.All(p => motion.Sample(600)[p.Key] == p.Value));
+});
+Test("random operations and layout switches preserve focus, identity, and gaps", () =>
 {
     var rng = new Random(7103);
     var s = new Strip(); long id = 0;
     for (int step = 0; step < 5000; step++)
     {
-        switch (rng.Next(6))
+        switch (rng.Next(7))
         {
             case 0: s.Insert(++id); break;
             case 1: s.Step(rng.Next(2) == 0 ? -1 : 1); break;
@@ -147,6 +219,7 @@ Test("random insert/focus/reorder/remove sequences preserve layout invariants", 
             case 3: s.CycleWidth(); break;
             case 4: if (s.Tiles.Count > 0) s.Remove(s.Tiles[rng.Next(s.Tiles.Count)].Id); break;
             case 5: if (s.Tiles.Count > 0) s.Focus(s.Tiles[rng.Next(s.Tiles.Count)].Id); break;
+            case 6: s.Mode = s.Mode == LayoutMode.Centered ? LayoutMode.SideBySide : LayoutMode.Centered; break;
         }
         var p = s.Layout(viewport);
         Assert(s.Tiles.Select(t => t.Id).Distinct().Count() == s.Tiles.Count);

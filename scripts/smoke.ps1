@@ -1,8 +1,10 @@
 $ErrorActionPreference = 'Stop'
 $ribbonRoot = Split-Path $PSScriptRoot -Parent
-$ribbonExe = Join-Path $ribbonRoot 'artifacts/RibbonWM-win-x64/RibbonWM.exe'
+$ribbonProject = [xml](Get-Content (Join-Path $ribbonRoot 'src/RibbonWM.App/RibbonWM.App.csproj') -Raw)
+$ribbonVersion = [string]$ribbonProject.Project.PropertyGroup.Version
+$ribbonExe = Join-Path $ribbonRoot "artifacts/RibbonWM-v$ribbonVersion-win-x64/RibbonWM.exe"
 if (-not (Test-Path -LiteralPath $ribbonExe)) { throw 'Run scripts/build.ps1 first.' }
-$ribbonResults = Join-Path $ribbonRoot 'artifacts/smoke'
+$ribbonResults = Join-Path $ribbonRoot "artifacts/smoke-v$ribbonVersion"
 New-Item -ItemType Directory -Force $ribbonResults | Out-Null
 $ribbonProcess = Start-Process -FilePath $ribbonExe -ArgumentList @('--smoke', '--data-dir', ('"' + $ribbonResults + '"')) -WindowStyle Hidden -PassThru -Wait
 $ribbonReport = Join-Path $ribbonResults 'smoke-result.json'

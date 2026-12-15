@@ -15,6 +15,8 @@ public sealed class Tile(long id, double fraction)
     public double Fraction { get; set; } = fraction;
 }
 
+public enum LayoutMode { SideBySide, Centered }
+
 /// <summary>Logical strip coordinates are independent of Windows and display scaling.</summary>
 public sealed class Strip
 {
@@ -24,6 +26,7 @@ public sealed class Strip
     public double Camera { get; private set; }
     public double Gap { get; set; } = 14;
     public double DefaultFraction { get; set; } = .5;
+    public LayoutMode Mode { get; set; }
 
     public void Insert(long id)
     {
@@ -75,24 +78,41 @@ public sealed class Strip
     public Dictionary<long, Rect> Layout(Rect viewport)
     {
         if (viewport.Width <= 0 || viewport.Height <= 0) return [];
+        if (tiles.Count == 0) { Camera = 0; return []; }
+        var centered = Mode == LayoutMode.Centered;
+        var main = tiles.FirstOrDefault(t => t.Id == Focused) ?? tiles[0];
+        var mainWidth = Math.Clamp((viewport.Width - 2 * Gap) * main.Fraction,
+            Math.Min(320, viewport.Width), viewport.Width);
+        if (main.Fraction >= 1) mainWidth = viewport.Width;
+        // Keep off-screen neighbors usable even when the main window fills the viewport.
+        var sideWidth = Math.Max(Math.Min(240, viewport.Width), (viewport.Width - mainWidth - 2 * Gap) / 2);
         var logical = new Dictionary<long, Rect>();
         double x = 0;
         foreach (var tile in tiles)
         {
             // Two half-width columns fit exactly, including their gap. Never shrink on insert.
-            var width = Math.Clamp((viewport.Width + Gap) * tile.Fraction - Gap,
-                Math.Min(320, viewport.Width), viewport.Width);
+            var width = centered ? tile.Id == main.Id ? mainWidth : sideWidth :
+                Math.Clamp((viewport.Width + Gap) * tile.Fraction - Gap,
+                    Math.Min(320, viewport.Width), viewport.Width);
             logical[tile.Id] = new Rect(x, 0, width, viewport.Height);
             x += width + Gap;
         }
         var maximum = Math.Max(0, x - Gap - viewport.Width);
-        Camera = Math.Clamp(Camera, 0, maximum);
-        if (Focused is long focused && logical.TryGetValue(focused, out var rect))
+        if (centered)
         {
-            if (rect.X < Camera) Camera = rect.X;
-            else if (rect.Right > Camera + viewport.Width) Camera = rect.Right - viewport.Width;
+            // Deliberately allow space at either end so the main window never drifts off center.
+            Camera = logical[main.Id].X - (viewport.Width - mainWidth) / 2;
         }
-        Camera = Math.Clamp(Camera, 0, maximum);
+        else
+        {
+            Camera = Math.Clamp(Camera, 0, maximum);
+            if (Focused is long focused && logical.TryGetValue(focused, out var rect))
+            {
+                if (rect.X < Camera) Camera = rect.X;
+                else if (rect.Right > Camera + viewport.Width) Camera = rect.Right - viewport.Width;
+            }
+            Camera = Math.Clamp(Camera, 0, maximum);
+        }
         return logical.ToDictionary(p => p.Key, p => p.Value with
         {
             X = viewport.X + p.Value.X - Camera, Y = viewport.Y

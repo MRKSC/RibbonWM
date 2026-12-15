@@ -7,7 +7,7 @@ namespace RibbonWM.App;
 /// <summary>Opt-in integration test using only this project's disposable sample windows.</summary>
 internal static class Smoke
 {
-    public static async Task Run(MainWindow controls, WindowManager manager, string directory)
+    public static async Task Run(MainWindow controls, WindowManager manager, Settings settings, string directory)
     {
         var checks = new List<string>();
         var clients = new List<Process>();
@@ -15,6 +15,7 @@ internal static class Smoke
         var originals = new List<SavedWindow>();
         try
         {
+            settings.Layout = LayoutMode.SideBySide;
             for (int i = 1; i <= 5; i++) clients.Add(Program.Spawn("--sample", i.ToString(), Environment.ProcessId.ToString()));
             await Until(() => Samples().Count == 5, "Five sample clients did not open.");
             await Task.Delay(350);
@@ -47,6 +48,46 @@ internal static class Smoke
             manager.CycleWidth();
             await Task.Delay(350);
             Check(Native.Bounds((nint)manager.Focused!.Value).Width > firstWidths[manager.Focused.Value] * 1.2, "width cycling resizes actual window", checks);
+            var centeredOrder = manager.Tiles.Select(t => t.Id).ToArray();
+            manager.Focus(centeredOrder[2]);
+            settings.Layout = LayoutMode.Centered;
+            manager.PreferencesChanged();
+            await Task.Delay(350);
+            var main = Native.Bounds((nint)centeredOrder[2]);
+            var left = Native.Bounds((nint)centeredOrder[1]);
+            var right = Native.Bounds((nint)centeredOrder[3]);
+            Check(Centered(main, manager.Viewport), "centered layout places the real main window at screen center", checks);
+            Check(main.Width > left.Width * 1.9 && Math.Abs(left.Width - right.Width) <= 2,
+                "centered main is twice as wide as both side windows", checks);
+            Check(left.X >= manager.Viewport.X - 2 && right.Right <= manager.Viewport.Right + 2,
+                "both neighboring real windows fit beside the centered main", checks);
+            manager.Navigate(1);
+            await Task.Delay(350);
+            Check(manager.Focused == centeredOrder[3] && Centered(Native.Bounds((nint)centeredOrder[3]), manager.Viewport),
+                "navigation promotes the next real window into the wide center", checks);
+            manager.Navigate(-1);
+            await Task.Delay(55);
+            var interruptedId = manager.Focused!.Value;
+            var displayed = Native.Bounds((nint)interruptedId);
+            manager.Navigate(1);
+            var retargeted = Native.Bounds((nint)interruptedId);
+            Check(Math.Abs(displayed.X - retargeted.X) < 12 && Math.Abs(displayed.Width - retargeted.Width) < 12,
+                "centered navigation can reverse without position or width jumps", checks);
+            await Task.Delay(350);
+            var roundtripPath = Path.Combine(directory, "layout-roundtrip.json");
+            settings.Save(roundtripPath);
+            Check(Settings.Load(roundtripPath).Layout == LayoutMode.Centered, "centered layout preference survives saving and reloading", checks);
+            var legacyPath = Path.Combine(directory, "legacy-settings.json");
+            File.WriteAllText(legacyPath, "{\"AnimationMs\":180,\"Gap\":22}");
+            var legacy = Settings.Load(legacyPath);
+            Check(legacy.Layout == LayoutMode.SideBySide && legacy.AnimationMs == 180 && legacy.Gap == 22,
+                "existing preferences migrate without changing the original layout", checks);
+            settings.Layout = LayoutMode.SideBySide;
+            manager.PreferencesChanged();
+            await Task.Delay(350);
+            Check(centeredOrder.SequenceEqual(manager.Tiles.Select(t => t.Id)) &&
+                Math.Abs(Native.Bounds((nint)centeredOrder[2]).Width - firstWidths[centeredOrder[2]]) <= 2,
+                "returning to side by side preserves order and preferred widths", checks);
             var order = manager.Tiles.Select(t => t.Id).ToArray();
             manager.Reorder(-1);
             await Task.Delay(350);
@@ -67,7 +108,6 @@ internal static class Smoke
             Check(originals.All(w => !Native.IsWindow((nint)w.Handle) || RegionCleared((nint)w.Handle)), "pause removes temporary clipping regions", checks);
 
             var probeDir = Path.Combine(directory, "recovery-probe");
-            manager.SuspendShortcutsForRecoveryTest();
             Directory.CreateDirectory(probeDir);
             var readyPath = Path.Combine(probeDir, "probe-ready");
             if (File.Exists(readyPath)) File.Delete(readyPath);
@@ -112,6 +152,7 @@ internal static class Smoke
         checks.Add(label);
     }
     private static bool Near(Rect a, Rect b) => Math.Abs(a.X - b.X) <= 2 && Math.Abs(a.Y - b.Y) <= 2 && Math.Abs(a.Width - b.Width) <= 2 && Math.Abs(a.Height - b.Height) <= 2;
+    private static bool Centered(Rect window, Rect viewport) => Math.Abs(window.X + window.Width / 2 - viewport.X - viewport.Width / 2) <= 2;
     private static bool RegionCleared(nint hwnd)
     {
         var rgn = Native.CreateRectRgn(0, 0, 0, 0);

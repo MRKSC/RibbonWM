@@ -5,6 +5,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Threading;
+using RibbonWM.Core;
 
 namespace RibbonWM.App;
 
@@ -16,6 +17,7 @@ public partial class MainWindow : Window
     private readonly List<Process> samples = [];
     private readonly DispatcherTimer previewTimer;
     private bool startingSamples;
+    private bool loadingPreferences = true;
 
     internal MainWindow(WindowManager manager, Settings settings)
     {
@@ -23,6 +25,8 @@ public partial class MainWindow : Window
         this.settings = settings;
         previewTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(33), DispatcherPriority.Background, (_, _) => DrawPreview(), Dispatcher);
         InitializeComponent();
+        SideBySideLayout.IsChecked = settings.Layout == LayoutMode.SideBySide;
+        CenteredLayout.IsChecked = settings.Layout == LayoutMode.Centered;
         Duration.Value = settings.AnimationMs;
         DefaultWidth.SelectedIndex = settings.DefaultWidth < .6 ? 0 : settings.DefaultWidth < .9 ? 1 : 2;
         Gap.SelectedIndex = settings.Gap < 11 ? 0 : settings.Gap < 18 ? 1 : 2;
@@ -50,6 +54,7 @@ public partial class MainWindow : Window
             CloseSamples();
         };
         Refresh();
+        loadingPreferences = false;
     }
 
     private void ShowControls() { Show(); WindowState = WindowState.Normal; Activate(); }
@@ -60,6 +65,18 @@ public partial class MainWindow : Window
     private void PreviewResized(object sender, SizeChangedEventArgs e) { if (manager != null) DrawPreview(); }
     private void DurationChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     { if (DurationLabel != null) DurationLabel.Text = e.NewValue == 0 ? "Instant" : $"{e.NewValue:0} ms"; }
+
+    private void LayoutChanged(object sender, RoutedEventArgs e)
+    {
+        if (loadingPreferences) return;
+        var selected = CenteredLayout.IsChecked == true ? LayoutMode.Centered : LayoutMode.SideBySide;
+        if (settings.Layout == selected) return;
+        settings.Layout = selected;
+        manager.PreferencesChanged();
+        try { settings.Save(System.IO.Path.Combine(Program.DataDirectory, "settings.json")); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { StatusText.Text = "Layout changed, but could not save the preference: " + ex.Message; }
+    }
 
     private void ToggleSession(object sender, RoutedEventArgs e)
     {
@@ -132,6 +149,11 @@ public partial class MainWindow : Window
         if (manager.Running && IsVisible) previewTimer.Start(); else previewTimer.Stop();
         ModeLabel.Text = !manager.Running ? "PAUSED" : manager.Demo ? "SAMPLE MODE" : "FLOWING";
         StatusText.Text = manager.Notice;
+        SideBySideLayout.IsChecked = settings.Layout == LayoutMode.SideBySide;
+        CenteredLayout.IsChecked = settings.Layout == LayoutMode.Centered;
+        LayoutHint.Text = settings.Layout == LayoutMode.Centered
+            ? "The selected window takes the wide center. Its neighbors share the sides."
+            : "Windows keep their widths. The strip slides only when more room is needed.";
         StartButton.Content = manager.Running ? "Pause & restore" : "Start my windows";
         WindowCount.Text = $"{manager.Count} WINDOW{(manager.Count == 1 ? "" : "S")}";
         tray.Text = manager.Running ? $"RibbonWM · {manager.Count} windows" : "RibbonWM · paused";
@@ -160,30 +182,31 @@ public partial class MainWindow : Window
         if (Preview == null || Preview.ActualWidth <= 0) return;
         Preview.Children.Clear();
         var w = Preview.ActualWidth;
-        var scale = (w * .72) / Math.Max(1, manager.Viewport.Width);
-        if (manager.Count > 0)
+        var bounds = manager.Viewport;
+        var focused = manager.Focused;
+        IReadOnlyDictionary<long, RibbonWM.Core.Rect> positions = manager.CurrentPositions;
+        if (manager.Count == 0)
         {
-            var offset = w * .14;
-            foreach (var (id, rect) in manager.CurrentPositions)
-            {
-                var tile = new Border
-                {
-                    Width = Math.Max(8, rect.Width * scale), Height = 62, CornerRadius = new CornerRadius(5),
-                    Background = Brush(id == manager.Focused ? "#407B70" : "#283D4B"),
-                    BorderBrush = Brush(id == manager.Focused ? "#72DBC5" : "#425C6B"), BorderThickness = new Thickness(1)
-                };
-                Canvas.SetLeft(tile, offset + (rect.X - manager.Viewport.X) * scale);
-                Canvas.SetTop(tile, 22);
-                Preview.Children.Add(tile);
-            }
+            var sample = new Strip { Mode = manager.Layout, Gap = settings.Gap, DefaultFraction = settings.DefaultWidth };
+            for (int i = 1; i <= 5; i++) sample.Insert(i);
+            sample.Focus(3);
+            bounds = new RibbonWM.Core.Rect(0, 0, 1000, 100);
+            positions = sample.Layout(bounds);
+            focused = sample.Focused;
         }
-        else
+        var scale = (w * .72) / Math.Max(1, bounds.Width);
+        var offset = w * .14;
+        foreach (var (id, rect) in positions)
         {
-            for (int i = 0; i < 5; i++)
+            var tile = new Border
             {
-                var tile = new Border { Width = w * .22, Height = 62, CornerRadius = new CornerRadius(5), Background = Brush(i == 2 ? "#407B70" : "#283D4B") };
-                Canvas.SetLeft(tile, (i - .4) * w * .24); Canvas.SetTop(tile, 22); Preview.Children.Add(tile);
-            }
+                Width = Math.Max(8, rect.Width * scale), Height = 62, CornerRadius = new CornerRadius(5),
+                Background = Brush(id == focused ? "#407B70" : "#283D4B"),
+                BorderBrush = Brush(id == focused ? "#72DBC5" : "#425C6B"), BorderThickness = new Thickness(1)
+            };
+            Canvas.SetLeft(tile, offset + (rect.X - bounds.X) * scale);
+            Canvas.SetTop(tile, 22);
+            Preview.Children.Add(tile);
         }
         var screen = new Rectangle { Width = w * .72, Height = 82, RadiusX = 7, RadiusY = 7, Stroke = Brush("#72DBC5"), StrokeThickness = 1.5, IsHitTestVisible = false };
         Canvas.SetLeft(screen, w * .14); Canvas.SetTop(screen, 11); Preview.Children.Add(screen);

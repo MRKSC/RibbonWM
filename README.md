@@ -1,8 +1,8 @@
 # RibbonWM
 
-A small scrolling window manager for Windows. Your applications live on a horizontal strip, keep their widths as more windows open, and slide into view as you navigate with the keyboard.
+A small scrolling window manager for Windows. Your applications live on a horizontal strip and slide into view as you navigate with the keyboard. Choose fixed-width windows side by side, or a wide centered main window with neighbors on both sides.
 
-**Version 0.1.0 is a working native prototype.** It manages real application windows on the primary display. Smooth movement, stable ordering, and an easy way back to ordinary Windows are its priorities.
+**Version 0.2.0 is a working native prototype.** It manages real application windows on the primary display. Smooth movement, stable ordering, and an easy way back to ordinary Windows are its priorities.
 
 ## Run
 
@@ -12,11 +12,24 @@ RibbonWM opens **paused**. Select **Try sample windows** to practice with five d
 
 The app stays in the notification tray if you choose **Minimize to tray**. Closing its main window exits and restores your windows. There is no automatic startup, account, network service, or telemetry.
 
+## Layouts
+
+Select a layout using the two illustrated choices above the strip preview. Changes apply immediately with animation and are saved automatically, including when RibbonWM is paused.
+
+| Layout | Behavior |
+| --- | --- |
+| **Side by side** `[ ] [ ]` | Original scrolling strip. Each window keeps its preferred width; the viewport scrolls only when needed. |
+| **Centered main** `[ ] [    ] [ ]` | The focused window sits in the middle, with its previous and next neighbors on the sides. Left/right navigation promotes the selected window into the wide center. |
+
+The centered layout starts with a 50% main window and 25% neighbors, after allowing for gaps. `Ctrl+Alt+W` widens the main to 66% or 100%; the sides share the remaining space. At 100%, neighbors are off screen. At strip ends, the missing neighbor's space stays empty so the main remains centered. On narrow displays the side windows may be partly clipped to keep useful minimum widths.
+
+Switching layouts preserves window order and each window's preferred width. Returning to side by side restores those widths. Existing 0.1 preferences default to the original side-by-side layout.
+
 ## Shortcuts
 
 | Shortcut | Action |
 | --- | --- |
-| Ctrl + Alt + Left / Right | Focus the neighboring window; scroll only when needed |
+| Ctrl + Alt + Left / Right | Focus the neighbor; reveal it or promote it to the center, depending on layout |
 | Ctrl + Alt + W | Cycle focused width: 50%, 66%, 100% |
 | Ctrl + Alt + Shift + Left / Right | Reorder the focused window |
 | Ctrl + Alt + F | Release focused window to floating for this session |
@@ -29,8 +42,8 @@ The ends of the strip do not wrap. Left/right supports key repeat. All other com
 ## Predictable behavior
 
 - Existing windows initially enter in left-to-right order. New windows enter to the right of focus.
-- Opening another window does not change existing window widths.
-- Navigation preserves the camera position while the selected window is already fully visible.
+- In side by side, opening another window does not change existing window widths. Navigation preserves the camera position while the selected window is already fully visible.
+- In centered main, focus determines the wide center and narrower neighbors; their positions and sizes animate as focus changes.
 - A 210 ms cubic ease-out animation follows focus. A new command interrupts the previous movement from its current position; it is never queued behind it.
 - A closed window leaves the strip. Closing the focused window selects its right neighbor, or its left neighbor at the end.
 - Dialogs/owned windows remain floating. Alt+Tab to a managed window reveals it on the strip.
@@ -49,7 +62,7 @@ Install the .NET 10 SDK, or run the included bootstrap script to download the of
 .\scripts\build.ps1
 ```
 
-The build script compiles the app, runs the core tests, publishes a standalone x64 release, and creates `artifacts\RibbonWM-v0.1.0-win-x64.zip`. It does not publish to GitHub or change your Windows startup configuration.
+The build script compiles the app, runs the core tests, publishes a standalone x64 release into `artifacts\RibbonWM-v0.2.0-win-x64`, and creates the matching ZIP. Each version has its own output directory, so an older running build is not overwritten. The script does not publish to GitHub or change your Windows startup configuration.
 
 For a smaller developer build using your installed .NET desktop runtime:
 
@@ -57,13 +70,13 @@ For a smaller developer build using your installed .NET desktop runtime:
 .\scripts\build.ps1 -FrameworkDependent
 ```
 
-To run the native integration test, **close RibbonWM and its samples first**:
+To run the native integration test, **close any RibbonWM sample windows first**:
 
 ```powershell
 .\scripts\smoke.ps1
 ```
 
-It launches only generated sample windows, checks admission/navigation/widths/reordering/close/release/restore, forcibly terminates a separate test controller, verifies watchdog recovery, then cleans up its own windows. Results are saved under `artifacts\smoke`. It does not enroll your everyday applications. Run this in an interactive Windows session; GitHub's headless builds run the core tests instead.
+It launches only generated sample windows, checks both layouts, navigation, widths, preference persistence, reordering/close/release/restore, forcibly terminates a separate test controller, verifies watchdog recovery, then cleans up its own windows. Results are saved under `artifacts\smoke-v0.2.0`. Test controllers do not register global shortcuts or enroll your everyday applications. Run this in an interactive Windows session; GitHub's headless builds run the core tests instead.
 
 ## Source
 
@@ -83,7 +96,7 @@ The Windows layer uses a small explicit P/Invoke surface so the prototype has no
 - Very narrow presets can conflict with application minimum sizes. Browser, editor, and terminal compatibility still needs broader testing; current automated desktop coverage uses this project's sample clients.
 - Frame pacing depends on the system and application repaint behavior. The native test checks intermediate frames and continuous retargeting, not a guaranteed frame rate.
 - Released windows rejoin after the next pause/start. Manual dragging/resizing is temporary; the next strip command reapplies the layout.
-- No custom keybinding editor, installer, signing, automatic updates, or startup integration in 0.1.
+- No custom keybinding editor, installer, signing, automatic updates, or startup integration in 0.2.
 
 ## Version control
 
@@ -95,6 +108,6 @@ After signing in with GitHub CLI:
 .\scripts\github.ps1
 ```
 
-This creates a **private** `RibbonWM` repository under the authenticated account and pushes the existing local history. Use `-Visibility public` only if you want the source public. Use feature branches for changes and version tags such as `v0.1.0` to trigger draft release packaging. GitHub Actions builds on pushes and pull requests.
+For a fresh checkout without a remote, this creates a **private** `RibbonWM` repository under the authenticated account and pushes the existing local history. The existing project is at [MRKSC/RibbonWM](https://github.com/MRKSC/RibbonWM). Use feature branches for changes and version tags such as `v0.2.0` to trigger draft release packaging. GitHub Actions builds on pushes and pull requests.
 
 MIT licensed. The code is original; no existing window manager is bundled or required.

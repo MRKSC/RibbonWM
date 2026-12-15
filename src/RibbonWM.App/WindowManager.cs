@@ -29,6 +29,7 @@ internal sealed class WindowManager : IDisposable
     private readonly List<int> hotkeys = [];
     private readonly string recoveryPath;
     private readonly Settings settings;
+    private readonly bool registerShortcuts;
     private HwndSource? source;
     private nint monitor;
     private Rect workArea;
@@ -43,6 +44,7 @@ internal sealed class WindowManager : IDisposable
     public event Action? ShowRequested;
     public bool Running { get; private set; }
     public bool Demo { get; private set; }
+    public LayoutMode Layout => settings.Layout;
     public string Notice { get; private set; } = "Ready when you are. Start with sample windows.";
     public int Count => managed.Count;
     public long? Focused => strip.Focused;
@@ -52,9 +54,10 @@ internal sealed class WindowManager : IDisposable
     public double LargestFrameGapMs { get; private set; }
     public IReadOnlyDictionary<long, Rect> CurrentPositions => motion.Sample(clock.Elapsed.TotalMilliseconds);
 
-    public WindowManager(Settings settings, string recoveryPath)
+    public WindowManager(Settings settings, string recoveryPath, bool registerShortcuts = true)
     {
         this.settings = settings;
+        this.registerShortcuts = registerShortcuts;
         this.recoveryPath = recoveryPath;
         dispatcher = Dispatcher.CurrentDispatcher;
         callback = OnEvent;
@@ -77,24 +80,17 @@ internal sealed class WindowManager : IDisposable
             (1, 0x25, false), (2, 0x27, false), (3, 0x57, false), (4, 0x50, false),
             (5, 0x25, true), (6, 0x27, true), (7, 0x46, false), (8, 0x52, false), (9, 0x1B, false)
         };
-        foreach (var (id, key, shift) in commands)
+        foreach (var (id, key, shift) in registerShortcuts ? commands : [])
         {
             if (Native.RegisterHotKey(source.Handle, id, (id is 1 or 2 ? 0u : 0x4000u) | 3u | (shift ? 4u : 0u), key)) hotkeys.Add(id);
         }
-        if (hotkeys.Count != commands.Length)
+        if (registerShortcuts && hotkeys.Count != commands.Length)
             Notice = "Some Ctrl+Alt shortcuts are already in use. Close the other window manager and restart RibbonWM.";
         hooks.Add(Native.SetWinEventHook(3, 3, 0, callback, 0, 0, 2)); // Foreground, skip this process.
         hooks.Add(Native.SetWinEventHook(0x8000, 0x8003, 0, callback, 0, 0, 2)); // Create/destroy/show/hide.
         hooks.Add(Native.SetWinEventHook(0x000B, 0x000B, 0, callback, 0, 0, 2)); // Move/size end.
         if (hooks.Any(h => h == 0)) Notice = "Some window events could not be registered. Periodic discovery remains active.";
         Changed?.Invoke();
-    }
-
-    internal void SuspendShortcutsForRecoveryTest()
-    {
-        if (source == null) return;
-        foreach (var id in hotkeys) Native.UnregisterHotKey(source.Handle, id);
-        hotkeys.Clear();
     }
 
     private nint Message(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
@@ -131,7 +127,7 @@ internal sealed class WindowManager : IDisposable
     public void Start(bool demo)
     {
         if (Running) Pause();
-        if (!hotkeys.Contains(9) || !hotkeys.Contains(1) || !hotkeys.Contains(2))
+        if (registerShortcuts && (!hotkeys.Contains(9) || !hotkeys.Contains(1) || !hotkeys.Contains(2)))
             throw new InvalidOperationException("Navigation or restore shortcuts are unavailable. Close conflicting apps and restart RibbonWM.");
         monitor = Native.PrimaryMonitor;
         workArea = Native.WorkArea(monitor);
@@ -174,6 +170,7 @@ internal sealed class WindowManager : IDisposable
     {
         strip.Gap = settings.Gap;
         strip.DefaultFraction = settings.DefaultWidth;
+        strip.Mode = settings.Layout;
         motion.DurationMs = settings.AnimationMs;
         viewport = new(workArea.X + 16, workArea.Y + 16, Math.Max(1, workArea.Width - 32), Math.Max(1, workArea.Height - 32));
     }

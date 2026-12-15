@@ -8,9 +8,9 @@ try {
     $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
     $ribbonSelfContained = if ($FrameworkDependent) { 'false' } else { 'true' }
     $ribbonSuffix = if ($FrameworkDependent) { '-framework-dependent' } else { '' }
-    $ribbonOutput = "artifacts/RibbonWM-win-x64$ribbonSuffix"
     $ribbonVersion = & $ribbonDotnet msbuild src/RibbonWM.App -getProperty:Version -nologo
     if ($LASTEXITCODE -ne 0) { throw 'Could not read the project version.' }
+    $ribbonOutput = "artifacts/RibbonWM-v$ribbonVersion-win-x64$ribbonSuffix"
     $ribbonZip = "artifacts/RibbonWM-v$ribbonVersion-win-x64$ribbonSuffix.zip"
     & $ribbonDotnet build src/RibbonWM.App -c Release --nologo
     if ($LASTEXITCODE -ne 0) { throw 'Compilation failed.' }

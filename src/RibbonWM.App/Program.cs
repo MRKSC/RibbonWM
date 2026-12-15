@@ -36,7 +36,8 @@ internal static class Program
         catch (Exception ex) { Log("Startup recovery: " + ex.Message); }
         var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
         var settings = Settings.Load(Path.Combine(DataDirectory, "settings.json"));
-        using var manager = new WindowManager(settings, recoveryPath);
+        var testing = args.Contains("--smoke") || args.Contains("--recovery-probe");
+        using var manager = new WindowManager(settings, recoveryPath, registerShortcuts: !testing);
         var window = new MainWindow(manager, settings);
         app.DispatcherUnhandledException += (_, e) =>
         {
@@ -46,7 +47,7 @@ internal static class Program
             e.Handled = true;
         };
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Log(e.ExceptionObject.ToString() ?? "Unhandled failure");
-        if (args.Contains("--smoke")) window.Loaded += async (_, _) => await Smoke.Run(window, manager, DataDirectory);
+        if (args.Contains("--smoke")) window.Loaded += async (_, _) => await Smoke.Run(window, manager, settings, DataDirectory);
         if (args.Contains("--recovery-probe")) window.Loaded += (_, _) =>
         {
             manager.Start(true);
