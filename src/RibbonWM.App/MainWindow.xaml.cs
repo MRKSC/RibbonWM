@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
@@ -29,7 +30,7 @@ public partial class MainWindow : Window
         CenteredLayout.IsChecked = settings.Layout == LayoutMode.Centered;
         SlideOnlyLayout.IsChecked = settings.Layout == LayoutMode.SlideOnly;
         Duration.Value = settings.AnimationMs;
-        DefaultWidth.SelectedIndex = settings.DefaultWidth < .6 ? 0 : settings.DefaultWidth < .9 ? 1 : 2;
+        DefaultWidth.Text = (settings.DefaultWidth * 100).ToString("0.##", CultureInfo.CurrentCulture);
         Gap.SelectedIndex = settings.Gap < 11 ? 0 : settings.Gap < 18 ? 1 : 2;
         Exclusions.Text = string.Join(", ", settings.ExcludedProcesses);
         tray = new System.Windows.Forms.NotifyIcon
@@ -66,6 +67,8 @@ public partial class MainWindow : Window
     private void PreviewResized(object sender, SizeChangedEventArgs e) { if (manager != null) DrawPreview(); }
     private void DurationChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     { if (DurationLabel != null) DurationLabel.Text = e.NewValue == 0 ? "Instant" : $"{e.NewValue:0} ms"; }
+    private void DefaultWidthChanged(object sender, TextChangedEventArgs e)
+    { if (DefaultWidthError != null) DefaultWidthError.Visibility = Visibility.Collapsed; }
 
     private void LayoutChanged(object sender, RoutedEventArgs e)
     {
@@ -131,10 +134,17 @@ public partial class MainWindow : Window
 
     private void SavePreferences(object sender, RoutedEventArgs e)
     {
+        if (!Settings.TryParseWidthPercent(DefaultWidth.Text, out var defaultWidth))
+        {
+            DefaultWidthError.Visibility = Visibility.Visible;
+            DefaultWidth.Focus();
+            DefaultWidth.SelectAll();
+            return;
+        }
         try
         {
             settings.AnimationMs = (int)Duration.Value;
-            settings.DefaultWidth = DefaultWidth.SelectedIndex switch { 1 => 2d / 3, 2 => 1d, _ => .5 };
+            settings.DefaultWidth = defaultWidth;
             settings.Gap = int.Parse((string)((ComboBoxItem)Gap.SelectedItem).Tag);
             settings.ExcludedProcesses = Exclusions.Text.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
                 .Select(p => p.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? p[..^4] : p).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();

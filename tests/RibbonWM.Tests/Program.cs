@@ -281,6 +281,20 @@ Test("random operations and all three layouts preserve focus, identity, and gaps
     }
 });
 
+Test("custom default widths from 33 through 100 percent work in all layouts", () =>
+{
+    var area = new Rect(0, 0, 1000, 800);
+    foreach (var mode in Enum.GetValues<LayoutMode>())
+    foreach (var fraction in new[] { .33, .475, .81, 1d })
+    {
+        var s = new Strip { Mode = mode, DefaultFraction = fraction, Gap = 0 };
+        s.Insert(1); s.Insert(2); s.Insert(3);
+        Assert(s.Tiles.All(t => t.Fraction == fraction));
+        s.Focus(2); var r = s.Layout(area)[2];
+        Assert(Near(r.Width, area.Width * fraction));
+    }
+});
+
 int failures = 0;
 foreach (var (name, check) in checks)
 {

@@ -15,6 +15,25 @@ internal static class Smoke
         var originals = new List<SavedWindow>();
         try
         {
+            foreach (var (percent, expected) in new[] { ("33", .33), ("47.5", .475), ("47,5", .475), ("81%", .81), ("100", 1d) })
+                Check(Settings.TryParseWidthPercent(percent, out var parsed) && Math.Abs(parsed - expected) < .000000001,
+                    "custom width input accepted: " + percent, checks);
+            foreach (var invalid in new[] { "", "32.9", "100.1", "abc", "NaN", "55%%" })
+                Check(!Settings.TryParseWidthPercent(invalid, out _), "invalid custom width rejected: " + invalid, checks);
+            var widthPath = Path.Combine(directory, "custom-width-settings.json");
+            foreach (var width in new[] { .33, .475, .81, 1d, 2d / 3 })
+            {
+                var custom = new Settings { DefaultWidth = width };
+                custom.Save(widthPath);
+                Check(Math.Abs(Settings.Load(widthPath).DefaultWidth - width) < .000000001,
+                    "custom default width persists without preset rounding: " + width, checks);
+            }
+            foreach (var (value, expected) in new[] { (.2, .33), (1.2, 1d), (double.NaN, .5) })
+            {
+                var invalid = new Settings { DefaultWidth = value };
+                invalid.Validate();
+                Check(invalid.DefaultWidth == expected, "stored width validation handles " + value, checks);
+            }
             settings.Layout = LayoutMode.SideBySide;
             for (int i = 1; i <= 5; i++) clients.Add(Program.Spawn("--sample", i.ToString(), Environment.ProcessId.ToString()));
             await Until(() => Samples().Count == 5, "Five sample clients did not open.");

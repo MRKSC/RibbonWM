@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- Default width now accepts a custom percentage from 33% to 100%, with inline validation and saved custom values.
 - Added Slide only: focus stays centered and navigation translates windows horizontally without resizing.
 - Explicit width presets apply once, with no width/height animation; movement uses native no-size flags.
 - Added intermediate-frame size checks and native resize-request checks for navigation, rapid retargeting, and explicit width changes.

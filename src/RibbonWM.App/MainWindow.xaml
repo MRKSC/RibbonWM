@@ -158,7 +158,15 @@
               <Slider x:Name="Duration" Minimum="0" Maximum="400" TickFrequency="10" IsSnapToTickEnabled="True" Value="210" Margin="0,10,0,0" ValueChanged="DurationChanged" AutomationProperties.Name="Slide duration"/>
             </StackPanel>
             <StackPanel Grid.Column="2"><TextBlock Text="Default width" Style="{StaticResource Label}" Margin="0,0,0,6"/>
-              <ComboBox x:Name="DefaultWidth" SelectedIndex="0" AutomationProperties.Name="Default window width"><ComboBoxItem Content="50%"/><ComboBoxItem Content="66%"/><ComboBoxItem Content="100%"/></ComboBox>
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <TextBox x:Name="DefaultWidth" TextChanged="DefaultWidthChanged" HorizontalContentAlignment="Right"
+                         VerticalContentAlignment="Center" AutomationProperties.Name="Default window width, 33 to 100 percent"
+                         ToolTip="Enter any percentage from 33 to 100. Applies to newly opened windows."/>
+                <TextBlock Grid.Column="1" Text="%" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+              </Grid>
+              <TextBlock x:Name="DefaultWidthError" Text="Use a number from 33 to 100." Foreground="#F096AE" FontSize="11"
+                         TextWrapping="Wrap" Visibility="Collapsed" Margin="0,5,0,0"/>
             </StackPanel>
             <StackPanel Grid.Column="4"><TextBlock Text="Gap" Style="{StaticResource Label}" Margin="0,0,0,6"/>
               <ComboBox x:Name="Gap" SelectedIndex="1" AutomationProperties.Name="Gap between windows"><ComboBoxItem Content="8 px" Tag="8"/><ComboBoxItem Content="14 px" Tag="14"/><ComboBoxItem Content="22 px" Tag="22"/></ComboBox>

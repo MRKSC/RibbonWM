@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Globalization;
 using RibbonWM.Core;
 
 namespace RibbonWM.App;
@@ -16,9 +17,21 @@ internal sealed class Settings
     {
         AnimationMs = Math.Clamp(AnimationMs, 0, 500);
         Gap = Math.Clamp(Gap, 0, 40);
-        DefaultWidth = DefaultWidth < .6 ? .5 : DefaultWidth < .9 ? 2d / 3 : 1;
+        DefaultWidth = double.IsFinite(DefaultWidth) ? Math.Clamp(DefaultWidth, .33, 1) : .5;
         ExcludedProcesses ??= [];
         if (!Enum.IsDefined(Layout)) Layout = LayoutMode.SideBySide;
+    }
+
+    public static bool TryParseWidthPercent(string text, out double fraction)
+    {
+        var number = text.Trim();
+        if (number.EndsWith('%')) number = number[..^1].Trim();
+        number = number.Replace(',', '.');
+        fraction = .5;
+        if (!double.TryParse(number, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var percent)
+            || !double.IsFinite(percent) || percent < 33 || percent > 100) return false;
+        fraction = percent / 100;
+        return true;
     }
     public static Settings Load(string path)
     {

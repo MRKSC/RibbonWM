@@ -52,7 +52,7 @@ The ends of the strip do not wrap. Left/right supports key repeat. All other com
 - Dialogs/owned windows remain floating. Alt+Tab to a managed window reveals it on the strip.
 - Pausing restores the original position, size, maximized state, and window region. A separate recovery process restores these after the main process exits unexpectedly. Starting RibbonWM also attempts recovery of a leftover session file.
 
-Set duration (0 means instant), gaps, default width, and process exclusions in the controls. Default-width changes apply to new admissions. Process exclusions are checked on admission; pause/start to reapply exclusions to an existing session. Use process names such as `notepad`, `Code`, or `chrome`, with optional `.exe` suffixes.
+Set duration (0 means instant), gaps, default width, and process exclusions in the controls. **Default width accepts any percentage from 33% to 100%**, including decimals such as `47.5`. Enter the number and select **Save preferences**. Invalid or out-of-range values are shown beside the field and are not saved. Default-width changes apply to new admissions; the focused-window keyboard shortcut continues to cycle the existing 50%/66%/100% presets. Process exclusions are checked on admission; pause/start to reapply exclusions to an existing session. Use process names such as `notepad`, `Code`, or `chrome`, with optional `.exe` suffixes.
 
 Preferences and bounded diagnostic logs are local in `%LOCALAPPDATA%\RibbonWM`. Window titles and document contents are not written to diagnostic logs. The recovery file contains window/process identifiers, placement coordinates, and original clipping regions. It is cleared after restoration. `--data-dir PATH` overrides this directory for development/testing.
 
