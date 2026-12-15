@@ -295,6 +295,40 @@ Test("custom default widths from 33 through 100 percent work in all layouts", ()
     }
 });
 
+Test("focus can change in slide only while the camera and every window stay in place", () =>
+{
+    var s = Five(); s.Mode = LayoutMode.SlideOnly; s.Focus(3);
+    var before = s.Layout(viewport); var camera = s.Camera;
+    s.Focus(2); var after = s.Layout(viewport, revealFocus: false);
+    Assert(s.Focused == 2 && s.Camera == camera);
+    Assert(before.All(p => p.Value == after[p.Key]));
+    var centered = s.Layout(viewport);
+    Assert(Near(centered[2].X + centered[2].Width / 2, viewport.X + viewport.Width / 2));
+});
+Test("freezing an interrupted slide preserves the displayed position until explicit navigation", () =>
+{
+    var s = Five(); s.Mode = LayoutMode.SlideOnly; s.Focus(2);
+    var start = s.Layout(viewport); s.Focus(3);
+    var motion = new Motion(); motion.Retarget(s.Layout(viewport), 0, displayed: start, horizontalOnly: true);
+    var shown = motion.Sample(70);
+    s.Focus(2); s.PreservePosition(viewport, 2, shown[2]);
+    var held = s.Layout(viewport, revealFocus: false);
+    Assert(shown.All(p => Near(p.Value.X, held[p.Key].X)));
+    s.Step(1); var moved = s.Layout(viewport);
+    Assert(Near(moved[3].X + moved[3].Width / 2, viewport.X + viewport.Width / 2));
+});
+Test("reused animation buffers match fresh samples and remove departed windows", () =>
+{
+    var m = new Motion();
+    var buffer = new Dictionary<long, Rect>();
+    m.Retarget(new() { [1] = viewport, [2] = viewport with { X = 100 } }, 0);
+    m.SampleInto(buffer, 70);
+    Assert(m.Sample(70).All(p => buffer[p.Key] == p.Value));
+    m.Retarget(new() { [2] = viewport with { X = -50 } }, 70, displayed: buffer);
+    m.SampleInto(buffer, 100);
+    Assert(buffer.Count == 1 && buffer[2] == m.Sample(100)[2]);
+});
+
 int failures = 0;
 foreach (var (name, check) in checks)
 {

@@ -27,6 +27,10 @@
     <Style TargetType="ComboBox"><Setter Property="Padding" Value="8,5"/><Setter Property="Foreground" Value="#17212B"/></Style>
     <Style x:Key="Card" TargetType="Border"><Setter Property="Background" Value="#19222C"/><Setter Property="CornerRadius" Value="12"/><Setter Property="Padding" Value="20"/></Style>
     <Style x:Key="Label" TargetType="TextBlock"><Setter Property="Foreground" Value="{StaticResource Muted}"/><Setter Property="FontSize" Value="12"/></Style>
+    <Style x:Key="ShortcutDescription" TargetType="TextBlock" BasedOn="{StaticResource Label}">
+      <Setter Property="TextWrapping" Value="Wrap"/><Setter Property="LineHeight" Value="17"/>
+      <Setter Property="Margin" Value="0,0,0,12"/>
+    </Style>
     <Style x:Key="LayoutChoice" TargetType="RadioButton">
       <Setter Property="Foreground" Value="#E5ECF1"/>
       <Setter Property="Padding" Value="12,9"/><Setter Property="Margin" Value="0,0,10,0"/>
@@ -51,7 +55,7 @@
       </Grid.RowDefinitions>
       <DockPanel Margin="0,0,0,24">
         <Border DockPanel.Dock="Right" Background="#24313D" CornerRadius="6" Padding="10,6" VerticalAlignment="Center">
-          <TextBlock Text="0.3 · WINDOWS" FontSize="11" Foreground="{StaticResource Muted}"/>
+          <TextBlock Text="0.4 · WINDOWS" FontSize="11" Foreground="{StaticResource Muted}"/>
         </Border>
         <StackPanel Orientation="Horizontal">
           <Grid Width="42" Height="38" Margin="0,0,12,0">
@@ -99,6 +103,10 @@
               </RadioButton>
             </StackPanel>
             <TextBlock x:Name="LayoutHint" Foreground="{StaticResource Muted}" FontSize="12" TextWrapping="Wrap" Margin="0,9,0,0"/>
+            <CheckBox x:Name="FreezeOption" Content="Freeze: click windows in place · Ctrl+Alt+click to center"
+                      Foreground="#E5ECF1" Margin="0,10,0,0" FontSize="12"
+                      Checked="FreezeChanged" Unchecked="FreezeChanged" AutomationProperties.Name="Freeze window positions on click"
+                      ToolTip="Slide only: ordinary clicks keep the strip in place. Ctrl+Alt+click centers the clicked window. Keyboard navigation still moves the strip."/>
           </StackPanel>
           <Border Grid.Row="3" Background="#10151C" CornerRadius="8" Height="104" ClipToBounds="True">
             <Canvas x:Name="Preview" SizeChanged="PreviewResized" ClipToBounds="True"/>
@@ -114,7 +122,7 @@
         </Grid>
       </Border>
       <Grid Grid.Row="2">
-        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="310"/></Grid.ColumnDefinitions>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="360"/></Grid.ColumnDefinitions>
         <Border Style="{StaticResource Card}">
           <StackPanel>
             <DockPanel Margin="0,0,0,14">
@@ -134,17 +142,25 @@
         <Border Grid.Column="2" Style="{StaticResource Card}">
           <StackPanel>
             <TextBlock Text="Under your fingers" FontSize="17" FontWeight="SemiBold" Margin="0,0,0,14"/>
-            <TextBlock Text="Ctrl + Alt" Foreground="#72DBC5" FontWeight="SemiBold" Margin="0,0,0,10"/>
+            <TextBlock Text="Hold Ctrl + Alt, then press:" Foreground="#72DBC5" FontWeight="SemiBold" Margin="0,0,0,14"/>
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition/></Grid.ColumnDefinitions>
-              <Grid.RowDefinitions><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
-              <TextBlock Text="← / →" Margin="0,0,0,9"/><TextBlock Grid.Column="1" Text="Focus left / right" Style="{StaticResource Label}"/>
-              <TextBlock Grid.Row="1" Text="W" Margin="0,0,0,9"/><TextBlock Grid.Row="1" Grid.Column="1" Text="Cycle width" Style="{StaticResource Label}"/>
-              <TextBlock Grid.Row="2" Text="Shift + ← / →" Margin="0,0,0,9"/><TextBlock Grid.Row="2" Grid.Column="1" Text="Reorder window" Style="{StaticResource Label}"/>
-              <TextBlock Grid.Row="3" Text="F" Margin="0,0,0,9"/><TextBlock Grid.Row="3" Grid.Column="1" Text="Release to floating" Style="{StaticResource Label}"/>
-              <TextBlock Grid.Row="4" Text="P / R" Margin="0,0,0,9"/><TextBlock Grid.Row="4" Grid.Column="1" Text="Pause / show controls" Style="{StaticResource Label}"/>
-              <TextBlock Grid.Row="5" Text="Esc" Foreground="#72DBC5"/><TextBlock Grid.Row="5" Grid.Column="1" Text="Restore all windows" Style="{StaticResource Label}"/>
+              <Grid.RowDefinitions><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
+              <TextBlock Text="← / →"/><TextBlock Grid.Column="1" Text="Switch to the previous or next window and bring it into view." Style="{StaticResource ShortcutDescription}"/>
+              <TextBlock Grid.Row="1" Text="W"/><TextBlock Grid.Row="1" Grid.Column="1" Text="Change the active window's width: 50%, 66%, then 100%." Style="{StaticResource ShortcutDescription}"/>
+              <TextBlock Grid.Row="2" Text="Shift + ← / →"/><TextBlock Grid.Row="2" Grid.Column="1" Text="Move the active window left or right in the strip." Style="{StaticResource ShortcutDescription}"/>
+              <TextBlock Grid.Row="3" Text="F"/><TextBlock Grid.Row="3" Grid.Column="1" Text="Remove the active window from the strip and restore its original position and size." Style="{StaticResource ShortcutDescription}"/>
+              <TextBlock Grid.Row="4" Text="P"/><TextBlock Grid.Row="4" Grid.Column="1" Text="Pause and restore your windows. Press again to resume." Style="{StaticResource ShortcutDescription}"/>
+              <TextBlock Grid.Row="5" Text="R"/><TextBlock Grid.Row="5" Grid.Column="1" Text="Show this controls window." Style="{StaticResource ShortcutDescription}"/>
+              <TextBlock Grid.Row="6" Text="Esc" Foreground="#72DBC5"/><TextBlock Grid.Row="6" Grid.Column="1" Text="Pause, restore all windows, and show the controls." Style="{StaticResource ShortcutDescription}"/>
             </Grid>
+            <Border BorderBrush="#354656" BorderThickness="0,1,0,0" Padding="0,12,0,0" Margin="0,2,0,0">
+              <StackPanel>
+                <TextBlock Text="With Freeze enabled · Slide only" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="#72DBC5" Margin="0,0,0,7"/>
+                <TextBlock Text="Click a window to work in place. Hold Ctrl+Alt and click it to slide it to the center. The arrow shortcuts still move the strip."
+                           Style="{StaticResource ShortcutDescription}" Margin="0"/>
+              </StackPanel>
+            </Border>
           </StackPanel>
         </Border>
       </Grid>

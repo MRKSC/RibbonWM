@@ -1,6 +1,6 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Windows.Interop;
-using System.Windows.Media;
 using System.Windows.Threading;
 using RibbonWM.Core;
 
@@ -11,7 +11,10 @@ internal sealed class ManagedWindow(SavedWindow saved)
     public SavedWindow Saved { get; } = saved;
     public (int, int, int, int)? Clip { get; set; }
     public bool RegionChanged { get; set; }
+    public PixelPlacement? Applied { get; set; }
 }
+
+internal readonly record struct PixelPlacement(int X, int Y, int Width, int Height);
 
 internal sealed class WindowManager : IDisposable
 {
@@ -19,12 +22,16 @@ internal sealed class WindowManager : IDisposable
     private readonly HashSet<nint> released = [];
     private readonly Strip strip = new();
     private readonly Motion motion = new();
-    private Dictionary<long, Rect> displayed = [];
+    private readonly Dictionary<long, Rect> displayed = [];
+    private readonly List<WindowMove> moves = new(32);
+    private readonly record struct WindowMove(nint Hwnd, ManagedWindow Window, PixelPlacement Placement, uint Flags);
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private readonly Dispatcher dispatcher;
     private readonly DispatcherTimer poll;
-    private readonly DispatcherTimer fallback;
+    private readonly FrameClock frameClock;
     private readonly Native.EventProc callback;
+    private readonly Native.MouseProc mouseCallback;
+    private nint mouseHook;
     private readonly List<nint> hooks = [];
     private readonly List<int> hotkeys = [];
     private readonly string recoveryPath;
@@ -36,9 +43,14 @@ internal sealed class WindowManager : IDisposable
     private Rect viewport;
     private bool animation;
     private double lastFrame;
-    private double lastRendering;
+    private bool discoveryPending;
     private bool scanQueued;
     private bool disposed;
+    private double refreshHz = 60;
+    private HashSet<int>? sampleProcesses;
+    private int frameMoves, frameQueries, frameRegions;
+    internal PerformanceCapture? Capture { get; set; }
+    internal void RestrictSamples(IEnumerable<int> processes) => sampleProcesses = processes.ToHashSet();
 
     public event Action? Changed;
     public event Action? ShowRequested;
@@ -53,7 +65,10 @@ internal sealed class WindowManager : IDisposable
     public int AnimationFrames { get; private set; }
     public int ResizeRequests { get; private set; }
     public double LargestFrameGapMs { get; private set; }
-    public IReadOnlyDictionary<long, Rect> CurrentPositions => motion.Sample(clock.Elapsed.TotalMilliseconds);
+    public IReadOnlyDictionary<long, Rect> CurrentPositions => displayed;
+    public string ClockSource => frameClock.Source;
+    public bool Animating => animation;
+    private bool Frozen => settings.FreezeSlideOnly && settings.Layout == LayoutMode.SlideOnly;
 
     public WindowManager(Settings settings, string recoveryPath, bool registerShortcuts = true)
     {
@@ -62,14 +77,10 @@ internal sealed class WindowManager : IDisposable
         this.recoveryPath = recoveryPath;
         dispatcher = Dispatcher.CurrentDispatcher;
         callback = OnEvent;
+        mouseCallback = OnMouse;
         poll = new DispatcherTimer(TimeSpan.FromMilliseconds(650), DispatcherPriority.Background, (_, _) => ScanSafely(), dispatcher);
         poll.Stop();
-        fallback = new DispatcherTimer(TimeSpan.FromMilliseconds(16), DispatcherPriority.Render, (_, _) =>
-        {
-            // Do not interleave timer ticks with compositor-paced frames.
-            if (clock.Elapsed.TotalMilliseconds - lastRendering > 32) Frame();
-        }, dispatcher);
-        fallback.Stop();
+        frameClock = new FrameClock(dispatcher, () => Frame());
     }
 
     public void Attach(HwndSource hwndSource)
@@ -132,6 +143,7 @@ internal sealed class WindowManager : IDisposable
             throw new InvalidOperationException("Navigation or restore shortcuts are unavailable. Close conflicting apps and restart RibbonWM.");
         monitor = Native.PrimaryMonitor;
         workArea = Native.WorkArea(monitor);
+        refreshHz = Native.RefreshRate();
         UpdateViewport();
         Demo = demo;
         released.Clear();
@@ -139,6 +151,7 @@ internal sealed class WindowManager : IDisposable
         using var parent = Process.GetCurrentProcess();
         Program.Spawn("--watchdog", Environment.ProcessId.ToString(), parent.StartTime.ToUniversalTime().Ticks.ToString(), recoveryPath);
         Running = true;
+        UpdateMouseHook();
         Notice = demo ? "Sample mode · only the five sample windows are managed." : "Scrolling on the primary display · Ctrl+Alt+Esc restores everything.";
         poll.Start();
         Scan();
@@ -148,6 +161,7 @@ internal sealed class WindowManager : IDisposable
     public void Pause()
     {
         Running = false;
+        UpdateMouseHook();
         poll.Stop();
         StopAnimation();
         foreach (var window in managed.Values) window.Saved.Restore();
@@ -163,6 +177,7 @@ internal sealed class WindowManager : IDisposable
     public void PreferencesChanged()
     {
         UpdateViewport();
+        UpdateMouseHook();
         if (Running) Relayout();
         Changed?.Invoke();
     }
@@ -179,13 +194,14 @@ internal sealed class WindowManager : IDisposable
     private void OnEvent(nint hook, uint type, nint hwnd, int objectId, int childId, uint thread, uint time)
     {
         if (!Running || hwnd == 0 || objectId != 0 || childId != 0) return;
+        if (type == 0x000B && managed.TryGetValue(hwnd, out var moved)) moved.Applied = null;
         if (type == 3)
         {
             dispatcher.BeginInvoke(() =>
             {
                 if (!Running || strip.Focused == (long)hwnd || !managed.ContainsKey(hwnd)) return;
-                strip.Focus(hwnd);
-                Relayout();
+                if (Frozen) FocusInPlace(hwnd);
+                else { strip.Focus(hwnd); Relayout(); }
             });
         }
         else if (!scanQueued)
@@ -195,9 +211,63 @@ internal sealed class WindowManager : IDisposable
         }
     }
 
+    public void FreezeChanged()
+    {
+        UpdateMouseHook();
+        if (Running && Frozen && strip.Focused is long id) FocusInPlace(id);
+        else if (Running && settings.Layout == LayoutMode.SlideOnly) Relayout();
+        Changed?.Invoke();
+    }
+
+    private void UpdateMouseHook()
+    {
+        if (Running && Frozen)
+        {
+            if (mouseHook == 0)
+            {
+                mouseHook = Native.SetWindowsHookExW(14, mouseCallback, Native.GetModuleHandleW(null), 0);
+                if (mouseHook == 0) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "Could not enable Freeze click controls.");
+            }
+        }
+        else if (mouseHook != 0) { Native.UnhookWindowsHookEx(mouseHook); mouseHook = 0; }
+    }
+
+    private nint OnMouse(int code, nint message, nint data)
+    {
+        if (code >= 0 && message == 0x0201 && Running && Frozen)
+        {
+            var info = Marshal.PtrToStructure<Native.MOUSEHOOK>(data);
+            var hwnd = Native.GetAncestor(Native.WindowFromPoint(info.Point), 2);
+            var modified = (Native.GetAsyncKeyState(0x11) & 0x8000) != 0 && (Native.GetAsyncKeyState(0x12) & 0x8000) != 0;
+            if (managed.ContainsKey(hwnd) && !dispatcher.HasShutdownStarted && !disposed)
+                dispatcher.BeginInvoke(DispatcherPriority.Input, () => PointerClicked(hwnd, modified));
+        }
+        return Native.CallNextHookEx(mouseHook, code, message, data);
+    }
+
+    internal void PointerClicked(long id, bool controlAlt)
+    {
+        if (!Running || !managed.ContainsKey(id)) return;
+        if (!Frozen || controlAlt) { strip.Focus(id); Relayout(); }
+        else FocusInPlace(id);
+    }
+
+    private void FocusInPlace(long id)
+    {
+        if (!strip.Focus(id)) return;
+        if (animation)
+        {
+            if (displayed.TryGetValue(id, out var rect)) strip.PreservePosition(viewport, id, rect);
+            StopAnimation();
+            motion.Clear();
+        }
+        Changed?.Invoke();
+    }
+
     private void ScanSafely()
     {
         if (!Running) return;
+        if (animation) { discoveryPending = true; return; }
         try { Scan(); }
         catch (Exception ex) { Fail(ex); }
     }
@@ -232,6 +302,7 @@ internal sealed class WindowManager : IDisposable
         }
         var excluded = settings.ExcludedProcesses.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var candidates = Native.Windows().Where(h => !managed.ContainsKey(h) && !released.Contains(h)
+            && (!Demo || sampleProcesses == null || IsAllowedSample(h))
             && Native.Candidate(h, monitor, Demo, excluded)).ToList();
         // Existing windows enter in left-to-right order; subsequent windows enter beside focus.
         if (managed.Count == 0) candidates = candidates.OrderBy(h => Native.Bounds(h).X).ToList();
@@ -257,6 +328,12 @@ internal sealed class WindowManager : IDisposable
         if (managed.ContainsKey(foreground)) strip.Focus(foreground);
         else if (previousFocus is long previous && candidates.Count == 0) strip.Focus(previous);
         Relayout();
+    }
+
+    private bool IsAllowedSample(nint hwnd)
+    {
+        Native.GetWindowThreadProcessId(hwnd, out var pid);
+        return sampleProcesses!.Contains((int)pid);
     }
 
     public void Navigate(int direction)
@@ -293,26 +370,21 @@ internal sealed class WindowManager : IDisposable
 
     private void Relayout()
     {
+        Capture?.BeginAnimation();
         var target = strip.Layout(viewport);
-        var initial = managed.Keys.ToDictionary(id => id, id => Native.Bounds((nint)id));
+        var initial = new Dictionary<long, Rect>();
+        foreach (var (id, window) in managed)
+            if (!displayed.ContainsKey(id) || window.Applied == null) initial[id] = Native.Bounds((nint)id);
         motion.Retarget(target, clock.Elapsed.TotalMilliseconds, initial, displayed,
             horizontalOnly: settings.Layout == LayoutMode.SlideOnly);
         if (!animation)
         {
             animation = true;
             lastFrame = 0;
-            lastRendering = source != null && Native.IsWindowVisible(source.Handle) ? clock.Elapsed.TotalMilliseconds : double.NegativeInfinity;
-            CompositionTarget.Rendering += OnRendering;
-            fallback.Start();
+            frameClock.Start(refreshHz);
         }
         Frame(true);
         Changed?.Invoke();
-    }
-
-    private void OnRendering(object? sender, EventArgs e)
-    {
-        lastRendering = clock.Elapsed.TotalMilliseconds;
-        Frame();
     }
 
     private void Frame(bool force = false)
@@ -324,9 +396,14 @@ internal sealed class WindowManager : IDisposable
         lastFrame = now;
         try
         {
-            var positions = motion.Sample(now);
-            Apply(positions, allowResize: settings.Layout != LayoutMode.SlideOnly || force);
-            displayed = positions;
+            var frameStart = Stopwatch.GetTimestamp();
+            var allocated = GC.GetAllocatedBytesForCurrentThread();
+            frameMoves = frameQueries = frameRegions = 0;
+            motion.SampleInto(displayed, now);
+            Apply(displayed, allowResize: settings.Layout != LayoutMode.SlideOnly || force);
+            Capture?.Record(now, Stopwatch.GetElapsedTime(frameStart).TotalMilliseconds,
+                GC.GetAllocatedBytesForCurrentThread() - allocated, force, frameMoves, frameQueries, frameRegions,
+                frameClock.QueueDelayMs, frameClock.WakeDelayMs);
             AnimationFrames++;
             if (!motion.Active(now)) StopAnimation();
         }
@@ -336,44 +413,62 @@ internal sealed class WindowManager : IDisposable
     private void Apply(Dictionary<long, Rect> positions, bool allowResize)
     {
         const uint baseFlags = Native.NoActivate | Native.NoZOrder | Native.NoOwnerZOrder;
-        var moves = new List<(nint Hwnd, int X, int Y, int Width, int Height, uint Flags)>();
+        moves.Clear();
         foreach (var (id, rect) in positions)
         {
-            if (!managed.TryGetValue(id, out var window) || !Native.IsWindow((nint)id)) continue;
-            Native.GetWindowThreadProcessId((nint)id, out var processId);
-            if (processId != window.Saved.ProcessId) continue;
+            if (!managed.TryGetValue(id, out var window)) continue;
             var width = Math.Max(1, (int)Math.Round(rect.Width));
             var height = Math.Max(1, (int)Math.Round(rect.Height));
             var flags = baseFlags;
-            if (settings.Layout == LayoutMode.SlideOnly)
+            var actual = window.Applied;
+            if (actual == null)
             {
-                var current = Native.Bounds((nint)id);
-                if (!allowResize || (current.Width == width && current.Height == height))
-                {
-                    flags |= Native.NoSize;
-                    width = Math.Max(1, (int)current.Width);
-                    height = Math.Max(1, (int)current.Height);
-                }
+                frameQueries++;
+                var bounds = Native.Bounds((nint)id);
+                actual = new PixelPlacement((int)bounds.X, (int)bounds.Y, Math.Max(1, (int)bounds.Width), Math.Max(1, (int)bounds.Height));
             }
+            if (!allowResize || (actual.Value.Width == width && actual.Value.Height == height))
+            { flags |= Native.NoSize; width = actual.Value.Width; height = actual.Value.Height; }
             // Bound off-screen coordinates even for strips containing thousands of windows.
             var x = (int)Math.Round(Math.Clamp(rect.X, viewport.X - width - 32, viewport.Right + 32));
             var y = (int)Math.Round(rect.Y);
+            var placement = new PixelPlacement(x, y, width, height);
+            if (window.Applied == placement) continue;
+            if (!Native.IsWindow((nint)id)) continue;
+            Native.GetWindowThreadProcessId((nint)id, out var processId);
+            if (processId != window.Saved.ProcessId) continue;
             ApplyClip((nint)id, window, x, y, width, height);
             if ((flags & Native.NoSize) == 0) ResizeRequests++;
-            moves.Add(((nint)id, x, y, width, height, flags));
+            moves.Add(new WindowMove((nint)id, window, placement, flags));
+            frameMoves++;
         }
         if (moves.Count == 0) return;
         var batch = Native.BeginDeferWindowPos(moves.Count);
         foreach (var m in moves)
         {
             if (batch == 0) break;
-            batch = Native.DeferWindowPos(batch, m.Hwnd, 0, m.X, m.Y, m.Width, m.Height, m.Flags);
+            var p = m.Placement;
+            batch = Native.DeferWindowPos(batch, m.Hwnd, 0, p.X, p.Y, p.Width, p.Height, m.Flags);
         }
-        if (batch != 0 && Native.EndDeferWindowPos(batch)) return;
-        // A failed deferred batch discards previous entries, so retry the entire set.
+        if (batch == 0 || !Native.EndDeferWindowPos(batch))
+        {
+            foreach (var m in moves)
+            {
+                var p = m.Placement;
+                if (!Native.SetWindowPos(m.Hwnd, 0, p.X, p.Y, p.Width, p.Height, m.Flags) && Native.IsWindow(m.Hwnd))
+                    throw new InvalidOperationException("Windows could not apply the strip layout. The session has been paused.");
+            }
+        }
         foreach (var m in moves)
-            if (!Native.SetWindowPos(m.Hwnd, 0, m.X, m.Y, m.Width, m.Height, m.Flags) && Native.IsWindow(m.Hwnd))
-                throw new InvalidOperationException("Windows could not apply the strip layout. The session has been paused.");
+        {
+            m.Window.Applied = m.Placement;
+            if ((m.Flags & Native.NoSize) == 0)
+            {
+                frameQueries++;
+                var r = Native.Bounds(m.Hwnd);
+                m.Window.Applied = new PixelPlacement((int)r.X, (int)r.Y, Math.Max(1, (int)r.Width), Math.Max(1, (int)r.Height));
+            }
+        }
     }
 
     private void ApplyClip(nint hwnd, ManagedWindow window, int x, int y, int width, int height)
@@ -384,6 +479,7 @@ internal sealed class WindowManager : IDisposable
         var bottom = Math.Clamp((int)Math.Floor(viewport.Bottom) - y, 0, height);
         var clip = (left, top, right, bottom);
         if (window.Clip == clip) return;
+        frameRegions++;
         window.Clip = clip;
         var full = left == 0 && top == 0 && right == width && bottom == height;
         if (full && !window.RegionChanged) return;
@@ -402,8 +498,12 @@ internal sealed class WindowManager : IDisposable
     private void StopAnimation()
     {
         animation = false;
-        CompositionTarget.Rendering -= OnRendering;
-        fallback.Stop();
+        frameClock.Stop();
+        if (Running && discoveryPending)
+        {
+            discoveryPending = false;
+            dispatcher.BeginInvoke(DispatcherPriority.Background, ScanSafely);
+        }
     }
 
     private void Fail(Exception ex)
@@ -426,6 +526,6 @@ internal sealed class WindowManager : IDisposable
             source.RemoveHook(Message);
         }
         poll.Stop();
-        fallback.Stop();
+        frameClock.Dispose();
     }
 }

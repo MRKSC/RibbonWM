@@ -12,6 +12,7 @@ internal sealed class Settings
     public double DefaultWidth { get; set; } = .5;
     [JsonConverter(typeof(JsonStringEnumConverter<LayoutMode>))]
     public LayoutMode Layout { get; set; } = LayoutMode.SideBySide;
+    public bool FreezeSlideOnly { get; set; }
     public string[] ExcludedProcesses { get; set; } = ["LockApp", "LogonUI", "SearchHost", "StartMenuExperienceHost", "ShellExperienceHost", "Taskmgr", "CredentialUIBroker", "consent"];
     public void Validate()
     {

@@ -25,7 +25,7 @@ internal static class Program
             sampleApp.Run(new SampleWindow(int.Parse(args[1]), int.Parse(args[2])));
             return 0;
         }
-        using var mutex = new Mutex(true, "Local\\RibbonWM-" + (args.Contains("--smoke") ? "smoke" : args.Contains("--recovery-probe") ? "probe" : "desktop"), out var isNew);
+        using var mutex = new Mutex(true, "Local\\RibbonWM-" + (args.Contains("--freeze-check") ? "freeze-check" : args.Contains("--benchmark") ? "benchmark" : args.Contains("--smoke") ? "smoke" : args.Contains("--recovery-probe") ? "probe" : "desktop"), out var isNew);
         if (!isNew)
         {
             MessageBox.Show("RibbonWM is already running. Use Ctrl+Alt+R to show its controls.", "RibbonWM");
@@ -36,9 +36,11 @@ internal static class Program
         catch (Exception ex) { Log("Startup recovery: " + ex.Message); }
         var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
         var settings = Settings.Load(Path.Combine(DataDirectory, "settings.json"));
-        var testing = args.Contains("--smoke") || args.Contains("--recovery-probe");
+        var testing = args.Contains("--smoke") || args.Contains("--recovery-probe") || args.Contains("--benchmark") || args.Contains("--freeze-check");
         using var manager = new WindowManager(settings, recoveryPath, registerShortcuts: !testing);
         var window = new MainWindow(manager, settings);
+        // Keep a separately running desktop controller from enrolling the test controls.
+        if (testing) window.WindowStyle = WindowStyle.ToolWindow;
         app.DispatcherUnhandledException += (_, e) =>
         {
             Log(e.Exception.ToString());
@@ -48,8 +50,13 @@ internal static class Program
         };
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Log(e.ExceptionObject.ToString() ?? "Unhandled failure");
         if (args.Contains("--smoke")) window.Loaded += async (_, _) => await Smoke.Run(window, manager, settings, DataDirectory);
+        if (args.Contains("--benchmark")) window.Loaded += async (_, _) => await Benchmark.Run(window, manager, settings, DataDirectory);
+        if (args.Contains("--freeze-check")) window.Loaded += async (_, _) => await FreezeInteraction.Run(window, manager, settings, DataDirectory);
         if (args.Contains("--recovery-probe")) window.Loaded += (_, _) =>
         {
+            var sampleIndex = Array.IndexOf(args, "--sample-pids");
+            if (sampleIndex >= 0 && sampleIndex + 1 < args.Length)
+                manager.RestrictSamples(args[sampleIndex + 1].Split(',').Select(int.Parse));
             manager.Start(true);
             File.WriteAllText(Path.Combine(DataDirectory, "probe-ready"), "ready");
         };

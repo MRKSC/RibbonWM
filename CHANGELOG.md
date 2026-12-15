@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0
+
+- Added an optional Slide only Freeze checkbox: click to focus in place, Ctrl+Alt+click to center, with keyboard navigation preserved.
+- Measured animation updates before changing the engine; added an isolated benchmark for repeatable local checks.
+- Replaced visible/hidden animation clocks with a bounded monitor-rate waitable timer; reuse motion/preview buffers and skip unchanged native moves and bounds queries.
+- Expanded shortcut help with plain-language actions, separate pause/show commands, width presets, and Freeze instructions.
+- Isolated desktop test controls from other running window managers and removed generated testing files from the workspace.
+
 ## 0.3.0
 
 - Default width now accepts a custom percentage from 33% to 100%, with inline validation and saved custom values.

@@ -75,7 +75,13 @@ public sealed class Strip
         tile.Fraction = tile.Fraction < .6 ? 2d / 3 : tile.Fraction < .9 ? 1 : .5;
     }
 
-    public Dictionary<long, Rect> Layout(Rect viewport)
+    public void PreservePosition(Rect viewport, long id, Rect position)
+    {
+        var current = Layout(viewport, revealFocus: false);
+        if (current.TryGetValue(id, out var rect)) Camera += rect.X - position.X;
+    }
+
+    public Dictionary<long, Rect> Layout(Rect viewport, bool revealFocus = true)
     {
         if (viewport.Width <= 0 || viewport.Height <= 0) return [];
         if (tiles.Count == 0) { Camera = 0; return []; }
@@ -102,12 +108,12 @@ public sealed class Strip
         {
             // Deliberately allow space at either end so the main window never drifts off center.
             var selected = logical[main.Id];
-            Camera = selected.X - (viewport.Width - selected.Width) / 2;
+            if (revealFocus) Camera = selected.X - (viewport.Width - selected.Width) / 2;
         }
         else
         {
             Camera = Math.Clamp(Camera, 0, maximum);
-            if (Focused is long focused && logical.TryGetValue(focused, out var rect))
+            if (revealFocus && Focused is long focused && logical.TryGetValue(focused, out var rect))
             {
                 if (rect.X < Camera) Camera = rect.X;
                 else if (rect.Right > Camera + viewport.Width) Camera = rect.Right - viewport.Width;
@@ -133,9 +139,18 @@ public sealed class Motion
 
     public Dictionary<long, Rect> Sample(double now)
     {
+        var result = new Dictionary<long, Rect>(target.Count);
+        SampleInto(result, now);
+        return result;
+    }
+
+    public void SampleInto(Dictionary<long, Rect> destination, double now)
+    {
+        destination.Clear();
         var t = DurationMs <= 0 ? 1 : Math.Clamp((now - started) / DurationMs, 0, 1);
         var eased = 1 - Math.Pow(1 - t, 3);
-        return target.ToDictionary(p => p.Key, p => Rect.Lerp(from.GetValueOrDefault(p.Key, p.Value), p.Value, eased));
+        foreach (var (id, rect) in target)
+            destination[id] = Rect.Lerp(from.GetValueOrDefault(id, rect), rect, eased);
     }
 
     public void Retarget(Dictionary<long, Rect> next, double now, IReadOnlyDictionary<long, Rect>? initial = null,

@@ -19,6 +19,11 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer previewTimer;
     private bool startingSamples;
     private bool loadingPreferences = true;
+    private readonly Dictionary<long, Border> previewTiles = [];
+    private readonly HashSet<long> previewIds = [];
+    private readonly List<long> previewRemove = [];
+    private readonly Rectangle previewScreen = new() { Height = 82, RadiusX = 7, RadiusY = 7, Stroke = Brush("#72DBC5"), StrokeThickness = 1.5, IsHitTestVisible = false };
+    private readonly SolidColorBrush previewActive = Brush("#407B70"), previewIdle = Brush("#283D4B"), previewOutline = Brush("#72DBC5"), previewBorder = Brush("#425C6B");
 
     internal MainWindow(WindowManager manager, Settings settings)
     {
@@ -29,6 +34,7 @@ public partial class MainWindow : Window
         SideBySideLayout.IsChecked = settings.Layout == LayoutMode.SideBySide;
         CenteredLayout.IsChecked = settings.Layout == LayoutMode.Centered;
         SlideOnlyLayout.IsChecked = settings.Layout == LayoutMode.SlideOnly;
+        FreezeOption.IsChecked = settings.FreezeSlideOnly;
         Duration.Value = settings.AnimationMs;
         DefaultWidth.Text = (settings.DefaultWidth * 100).ToString("0.##", CultureInfo.CurrentCulture);
         Gap.SelectedIndex = settings.Gap < 11 ? 0 : settings.Gap < 18 ? 1 : 2;
@@ -81,6 +87,25 @@ public partial class MainWindow : Window
         try { settings.Save(System.IO.Path.Combine(Program.DataDirectory, "settings.json")); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         { StatusText.Text = "Layout changed, but could not save the preference: " + ex.Message; }
+    }
+
+    private void FreezeChanged(object sender, RoutedEventArgs e)
+    {
+        if (loadingPreferences || settings.FreezeSlideOnly == (FreezeOption.IsChecked == true)) return;
+        var previous = settings.FreezeSlideOnly;
+        settings.FreezeSlideOnly = FreezeOption.IsChecked == true;
+        try
+        {
+            manager.FreezeChanged();
+            settings.Save(System.IO.Path.Combine(Program.DataDirectory, "settings.json"));
+        }
+        catch (Exception ex)
+        {
+            settings.FreezeSlideOnly = previous;
+            FreezeOption.IsChecked = previous;
+            manager.FreezeChanged();
+            StatusText.Text = "Could not apply Freeze: " + ex.Message;
+        }
     }
 
     private void ToggleSession(object sender, RoutedEventArgs e)
@@ -164,9 +189,12 @@ public partial class MainWindow : Window
         SideBySideLayout.IsChecked = settings.Layout == LayoutMode.SideBySide;
         CenteredLayout.IsChecked = settings.Layout == LayoutMode.Centered;
         SlideOnlyLayout.IsChecked = settings.Layout == LayoutMode.SlideOnly;
+        FreezeOption.IsEnabled = settings.Layout == LayoutMode.SlideOnly;
+        FreezeOption.IsChecked = settings.FreezeSlideOnly;
         LayoutHint.Text = settings.Layout switch
         {
             LayoutMode.Centered => "The selected window takes the wide center. Its neighbors share the sides.",
+            LayoutMode.SlideOnly when settings.FreezeSlideOnly => "Click windows to work in place. Ctrl+Alt+click or keyboard navigation centers them.",
             LayoutMode.SlideOnly => "Focus stays centered. Windows slide horizontally at their saved sizes.",
             _ => "Windows keep their widths. The strip slides only when more room is needed."
         };
@@ -196,7 +224,8 @@ public partial class MainWindow : Window
     private void DrawPreview()
     {
         if (Preview == null || Preview.ActualWidth <= 0) return;
-        Preview.Children.Clear();
+        if (!Preview.Children.Contains(previewScreen)) Preview.Children.Add(previewScreen);
+        previewIds.Clear();
         var w = Preview.ActualWidth;
         var bounds = manager.Viewport;
         var focused = manager.Focused;
@@ -214,19 +243,30 @@ public partial class MainWindow : Window
         var offset = w * .14;
         foreach (var (id, rect) in positions)
         {
-            var tile = new Border
+            previewIds.Add(id);
+            if (!previewTiles.TryGetValue(id, out var tile))
             {
-                Width = Math.Max(8, rect.Width * scale), Height = 62, CornerRadius = new CornerRadius(5),
-                Background = Brush(id == focused ? "#407B70" : "#283D4B"),
-                BorderBrush = Brush(id == focused ? "#72DBC5" : "#425C6B"), BorderThickness = new Thickness(1)
-            };
-            Canvas.SetLeft(tile, offset + (rect.X - bounds.X) * scale);
-            Canvas.SetTop(tile, 22);
-            Preview.Children.Add(tile);
+                tile = new Border { Height = 62, CornerRadius = new CornerRadius(5), BorderThickness = new Thickness(1), RenderTransform = new TranslateTransform() };
+                previewTiles.Add(id, tile);
+                Canvas.SetTop(tile, 22);
+                Preview.Children.Insert(Math.Max(0, Preview.Children.Count - 1), tile);
+            }
+            tile.Width = Math.Max(8, rect.Width * scale);
+            tile.Background = id == focused ? previewActive : previewIdle;
+            tile.BorderBrush = id == focused ? previewOutline : previewBorder;
+            ((TranslateTransform)tile.RenderTransform).X = offset + (rect.X - bounds.X) * scale;
         }
-        var screen = new Rectangle { Width = w * .72, Height = 82, RadiusX = 7, RadiusY = 7, Stroke = Brush("#72DBC5"), StrokeThickness = 1.5, IsHitTestVisible = false };
-        Canvas.SetLeft(screen, w * .14); Canvas.SetTop(screen, 11); Preview.Children.Add(screen);
+        previewRemove.Clear();
+        foreach (var id in previewTiles.Keys) if (!previewIds.Contains(id)) previewRemove.Add(id);
+        foreach (var id in previewRemove) { Preview.Children.Remove(previewTiles[id]); previewTiles.Remove(id); }
+        previewScreen.Width = w * .72;
+        Canvas.SetLeft(previewScreen, w * .14); Canvas.SetTop(previewScreen, 11);
     }
 
-    internal static SolidColorBrush Brush(string color) => new((Color)ColorConverter.ConvertFromString(color));
+    internal static SolidColorBrush Brush(string color)
+    {
+        var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color));
+        brush.Freeze();
+        return brush;
+    }
 }

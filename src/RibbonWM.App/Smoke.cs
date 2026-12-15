@@ -36,9 +36,11 @@ internal static class Smoke
             }
             settings.Layout = LayoutMode.SideBySide;
             for (int i = 1; i <= 5; i++) clients.Add(Program.Spawn("--sample", i.ToString(), Environment.ProcessId.ToString()));
-            await Until(() => Samples().Count == 5, "Five sample clients did not open.");
+            var sampleIds = clients.Select(p => p.Id).ToHashSet();
+            manager.RestrictSamples(sampleIds);
+            await Until(() => Samples(sampleIds).Count == 5, "Five sample clients did not open.");
             await Task.Delay(350);
-            originals = Samples().Select(SavedWindow.Capture).ToList();
+            originals = Samples(sampleIds).Select(SavedWindow.Capture).ToList();
             var originalBounds = originals.ToDictionary(w => w.Handle, w => Native.Bounds((nint)w.Handle));
             manager.Start(true);
             await Until(() => manager.Count == 5, "Five windows were not admitted.");
@@ -148,6 +150,49 @@ internal static class Smoke
             Check(centeredOrder.SequenceEqual(manager.Tiles.Select(t => t.Id)) &&
                 Math.Abs(Native.Bounds((nint)centeredOrder[2]).Width - firstWidths[centeredOrder[2]]) <= 2,
                 "returning to side by side preserves order and preferred widths", checks);
+            manager.Pause();
+            settings.Layout = LayoutMode.SlideOnly;
+            settings.DefaultWidth = .33;
+            manager.Start(true);
+            await Task.Delay(350);
+            var freezeIds = manager.Tiles.Select(t => t.Id).ToArray();
+            manager.Focus(freezeIds[2]);
+            await Task.Delay(350);
+            settings.FreezeSlideOnly = true;
+            manager.FreezeChanged();
+            var heldBounds = manager.Tiles.ToDictionary(t => t.Id, t => Native.Bounds((nint)t.Id));
+            manager.PointerClicked(freezeIds[1], false);
+            await Task.Delay(750);
+            Check(manager.Focused == freezeIds[1] && heldBounds.All(p => Near(Native.Bounds((nint)p.Key), p.Value)),
+                "Freeze focuses adjacent windows without moving any window, including after discovery", checks);
+            manager.PointerClicked(freezeIds[1], true);
+            await Task.Delay(350);
+            Check(Centered(Native.Bounds((nint)freezeIds[1]), manager.Viewport), "Ctrl+Alt click intent centers a frozen window", checks);
+            manager.PointerClicked(freezeIds[2], false);
+            manager.PointerClicked(freezeIds[2], true);
+            await Task.Delay(350);
+            Check(Centered(Native.Bounds((nint)freezeIds[2]), manager.Viewport), "Ctrl+Alt click intent also centers an already-focused frozen window", checks);
+            manager.Navigate(-1);
+            await Task.Delay(55);
+            heldBounds = manager.Tiles.ToDictionary(t => t.Id, t => Native.Bounds((nint)t.Id));
+            manager.PointerClicked(freezeIds[2], false);
+            await Task.Delay(350);
+            Check(heldBounds.All(p => Near(Native.Bounds((nint)p.Key), p.Value)), "ordinary frozen click stops an in-progress slide in place", checks);
+            manager.Navigate(1);
+            await Task.Delay(350);
+            Check(Centered(Native.Bounds((nint)manager.Focused!.Value), manager.Viewport), "keyboard navigation still centers while Freeze is enabled", checks);
+            settings.Save(roundtripPath);
+            Check(Settings.Load(roundtripPath).FreezeSlideOnly, "Freeze preference survives saving and reloading", checks);
+            settings.FreezeSlideOnly = false;
+            manager.FreezeChanged();
+            manager.PointerClicked(freezeIds[1], false);
+            await Task.Delay(350);
+            Check(Centered(Native.Bounds((nint)freezeIds[1]), manager.Viewport), "disabling Freeze restores ordinary click centering", checks);
+            manager.Pause();
+            settings.Layout = LayoutMode.SideBySide;
+            settings.DefaultWidth = .5;
+            manager.Start(true);
+            await Task.Delay(350);
             var order = manager.Tiles.Select(t => t.Id).ToArray();
             manager.Reorder(-1);
             await Task.Delay(350);
@@ -171,7 +216,7 @@ internal static class Smoke
             Directory.CreateDirectory(probeDir);
             var readyPath = Path.Combine(probeDir, "probe-ready");
             if (File.Exists(readyPath)) File.Delete(readyPath);
-            probe = Program.Spawn("--recovery-probe", "--data-dir", probeDir);
+            probe = Program.Spawn("--recovery-probe", "--data-dir", probeDir, "--sample-pids", string.Join(',', clients.Select(p => p.Id)));
             await Until(() => File.Exists(readyPath), "Recovery test process did not start.");
             await Task.Delay(500);
             probe.Kill(); // Leave its independently running watchdog alive.
@@ -205,7 +250,11 @@ internal static class Smoke
         }
     }
 
-    private static List<nint> Samples() => Native.Windows().Where(h => Native.Title(h).StartsWith("Ribbon sample · ", StringComparison.Ordinal)).ToList();
+    private static List<nint> Samples(HashSet<int> ids) => Native.Windows().Where(h =>
+    {
+        Native.GetWindowThreadProcessId(h, out var pid);
+        return ids.Contains((int)pid) && Native.Title(h).StartsWith("Ribbon sample · ", StringComparison.Ordinal);
+    }).ToList();
     private static void Check(bool success, string label, List<string> checks)
     {
         if (!success) throw new InvalidOperationException(label);

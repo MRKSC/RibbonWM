@@ -10,6 +10,13 @@ internal static class Native
     internal const uint NoSize = 0x1, NoActivate = 0x10, NoZOrder = 0x4, NoOwnerZOrder = 0x200;
     internal delegate bool EnumProc(nint hwnd, nint parameter);
     internal delegate void EventProc(nint hook, uint type, nint hwnd, int objectId, int childId, uint thread, uint time);
+    internal delegate nint MouseProc(int code, nint message, nint data);
+    [StructLayout(LayoutKind.Sequential)] internal struct MOUSEHOOK
+    {
+        public POINT Point;
+        public uint MouseData, Flags, Time;
+        public nuint ExtraInfo;
+    }
     [StructLayout(LayoutKind.Sequential)] internal struct POINT { public int X, Y; }
     [StructLayout(LayoutKind.Sequential)] internal struct RECT
     {
@@ -53,6 +60,13 @@ internal static class Native
     [DllImport("user32.dll")] internal static extern bool UnregisterHotKey(nint hwnd, int id);
     [DllImport("user32.dll")] internal static extern nint SetWinEventHook(uint min, uint max, nint module, EventProc proc, uint pid, uint thread, uint flags);
     [DllImport("user32.dll")] internal static extern bool UnhookWinEvent(nint hook);
+    [DllImport("user32.dll", SetLastError = true)] internal static extern nint SetWindowsHookExW(int type, MouseProc callback, nint module, uint thread);
+    [DllImport("user32.dll")] internal static extern bool UnhookWindowsHookEx(nint hook);
+    [DllImport("user32.dll")] internal static extern nint CallNextHookEx(nint hook, int code, nint message, nint data);
+    [DllImport("user32.dll")] internal static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] internal static extern nint WindowFromPoint(POINT point);
+    [DllImport("user32.dll")] internal static extern nint GetAncestor(nint hwnd, uint flags);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] internal static extern nint GetModuleHandleW(string? name);
     [DllImport("user32.dll")] internal static extern nint MonitorFromWindow(nint hwnd, uint flags);
     [DllImport("user32.dll")] internal static extern nint MonitorFromPoint(POINT point, uint flags);
     [DllImport("user32.dll")] internal static extern bool GetMonitorInfo(nint monitor, ref MONITORINFO info);
@@ -64,6 +78,15 @@ internal static class Native
     [DllImport("gdi32.dll")] internal static extern uint GetRegionData(nint region, uint count, byte[]? data);
     [DllImport("gdi32.dll")] internal static extern nint ExtCreateRegion(nint transform, uint count, byte[] data);
     [DllImport("dwmapi.dll")] internal static extern int DwmGetWindowAttribute(nint hwnd, uint attribute, out int value, int size);
+    [DllImport("user32.dll")] private static extern nint GetDC(nint hwnd);
+    [DllImport("user32.dll")] private static extern int ReleaseDC(nint hwnd, nint dc);
+    [DllImport("gdi32.dll")] private static extern int GetDeviceCaps(nint dc, int index);
+    internal static double RefreshRate()
+    {
+        var dc = GetDC(0);
+        try { var hz = GetDeviceCaps(dc, 116); return hz is >= 30 and <= 360 ? hz : 60; }
+        finally { ReleaseDC(0, dc); }
+    }
 
     internal static string Title(nint hwnd)
     {
