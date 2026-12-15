@@ -15,7 +15,7 @@ public sealed class Tile(long id, double fraction)
     public double Fraction { get; set; } = fraction;
 }
 
-public enum LayoutMode { SideBySide, Centered }
+public enum LayoutMode { SideBySide, Centered, SlideOnly }
 
 /// <summary>Logical strip coordinates are independent of Windows and display scaling.</summary>
 public sealed class Strip
@@ -98,10 +98,11 @@ public sealed class Strip
             x += width + Gap;
         }
         var maximum = Math.Max(0, x - Gap - viewport.Width);
-        if (centered)
+        if (Mode is LayoutMode.Centered or LayoutMode.SlideOnly)
         {
             // Deliberately allow space at either end so the main window never drifts off center.
-            Camera = logical[main.Id].X - (viewport.Width - mainWidth) / 2;
+            var selected = logical[main.Id];
+            Camera = selected.X - (viewport.Width - selected.Width) / 2;
         }
         else
         {
@@ -138,13 +139,19 @@ public sealed class Motion
     }
 
     public void Retarget(Dictionary<long, Rect> next, double now, IReadOnlyDictionary<long, Rect>? initial = null,
-        IReadOnlyDictionary<long, Rect>? displayed = null)
+        IReadOnlyDictionary<long, Rect>? displayed = null, bool horizontalOnly = false)
     {
         var current = Sample(now);
         from = next.ToDictionary(p => p.Key, p => displayed != null && displayed.TryGetValue(p.Key, out var shown) ? shown :
             current.TryGetValue(p.Key, out var rect) ? rect :
             initial != null && initial.TryGetValue(p.Key, out var start) ? start : p.Value);
         target = new(next);
+        if (horizontalOnly)
+        {
+            // Apply explicit size changes once. Every intermediate frame translates only X.
+            foreach (var (id, rect) in target)
+                from[id] = from[id] with { Y = rect.Y, Width = rect.Width, Height = rect.Height };
+        }
         started = now;
     }
 

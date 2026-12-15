@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- Added Slide only: focus stays centered and navigation translates windows horizontally without resizing.
+- Explicit width presets apply once, with no width/height animation; movement uses native no-size flags.
+- Added intermediate-frame size checks and native resize-request checks for navigation, rapid retargeting, and explicit width changes.
+
 ## 0.2.0
 
 - Added illustrated choices for side-by-side and centered-main layouts, with live switching and automatic preference saving.

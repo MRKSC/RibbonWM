@@ -51,6 +51,7 @@ internal sealed class WindowManager : IDisposable
     public IReadOnlyList<Tile> Tiles => strip.Tiles;
     public Rect Viewport => viewport;
     public int AnimationFrames { get; private set; }
+    public int ResizeRequests { get; private set; }
     public double LargestFrameGapMs { get; private set; }
     public IReadOnlyDictionary<long, Rect> CurrentPositions => motion.Sample(clock.Elapsed.TotalMilliseconds);
 
@@ -294,7 +295,8 @@ internal sealed class WindowManager : IDisposable
     {
         var target = strip.Layout(viewport);
         var initial = managed.Keys.ToDictionary(id => id, id => Native.Bounds((nint)id));
-        motion.Retarget(target, clock.Elapsed.TotalMilliseconds, initial, displayed);
+        motion.Retarget(target, clock.Elapsed.TotalMilliseconds, initial, displayed,
+            horizontalOnly: settings.Layout == LayoutMode.SlideOnly);
         if (!animation)
         {
             animation = true;
@@ -323,7 +325,7 @@ internal sealed class WindowManager : IDisposable
         try
         {
             var positions = motion.Sample(now);
-            Apply(positions);
+            Apply(positions, allowResize: settings.Layout != LayoutMode.SlideOnly || force);
             displayed = positions;
             AnimationFrames++;
             if (!motion.Active(now)) StopAnimation();
@@ -331,9 +333,10 @@ internal sealed class WindowManager : IDisposable
         catch (Exception ex) { Fail(ex); }
     }
 
-    private void Apply(Dictionary<long, Rect> positions)
+    private void Apply(Dictionary<long, Rect> positions, bool allowResize)
     {
-        var moves = new List<(nint Hwnd, int X, int Y, int Width, int Height)>();
+        const uint baseFlags = Native.NoActivate | Native.NoZOrder | Native.NoOwnerZOrder;
+        var moves = new List<(nint Hwnd, int X, int Y, int Width, int Height, uint Flags)>();
         foreach (var (id, rect) in positions)
         {
             if (!managed.TryGetValue(id, out var window) || !Native.IsWindow((nint)id)) continue;
@@ -341,24 +344,35 @@ internal sealed class WindowManager : IDisposable
             if (processId != window.Saved.ProcessId) continue;
             var width = Math.Max(1, (int)Math.Round(rect.Width));
             var height = Math.Max(1, (int)Math.Round(rect.Height));
+            var flags = baseFlags;
+            if (settings.Layout == LayoutMode.SlideOnly)
+            {
+                var current = Native.Bounds((nint)id);
+                if (!allowResize || (current.Width == width && current.Height == height))
+                {
+                    flags |= Native.NoSize;
+                    width = Math.Max(1, (int)current.Width);
+                    height = Math.Max(1, (int)current.Height);
+                }
+            }
             // Bound off-screen coordinates even for strips containing thousands of windows.
             var x = (int)Math.Round(Math.Clamp(rect.X, viewport.X - width - 32, viewport.Right + 32));
             var y = (int)Math.Round(rect.Y);
             ApplyClip((nint)id, window, x, y, width, height);
-            moves.Add(((nint)id, x, y, width, height));
+            if ((flags & Native.NoSize) == 0) ResizeRequests++;
+            moves.Add(((nint)id, x, y, width, height, flags));
         }
         if (moves.Count == 0) return;
-        const uint flags = Native.NoActivate | Native.NoZOrder | Native.NoOwnerZOrder;
         var batch = Native.BeginDeferWindowPos(moves.Count);
         foreach (var m in moves)
         {
             if (batch == 0) break;
-            batch = Native.DeferWindowPos(batch, m.Hwnd, 0, m.X, m.Y, m.Width, m.Height, flags);
+            batch = Native.DeferWindowPos(batch, m.Hwnd, 0, m.X, m.Y, m.Width, m.Height, m.Flags);
         }
         if (batch != 0 && Native.EndDeferWindowPos(batch)) return;
         // A failed deferred batch discards previous entries, so retry the entire set.
         foreach (var m in moves)
-            if (!Native.SetWindowPos(m.Hwnd, 0, m.X, m.Y, m.Width, m.Height, flags) && Native.IsWindow(m.Hwnd))
+            if (!Native.SetWindowPos(m.Hwnd, 0, m.X, m.Y, m.Width, m.Height, m.Flags) && Native.IsWindow(m.Hwnd))
                 throw new InvalidOperationException("Windows could not apply the strip layout. The session has been paused.");
     }
 

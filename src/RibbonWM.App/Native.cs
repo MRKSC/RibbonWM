@@ -7,7 +7,7 @@ namespace RibbonWM.App;
 
 internal static class Native
 {
-    internal const uint NoActivate = 0x10, NoZOrder = 0x4, NoOwnerZOrder = 0x200;
+    internal const uint NoSize = 0x1, NoActivate = 0x10, NoZOrder = 0x4, NoOwnerZOrder = 0x200;
     internal delegate bool EnumProc(nint hwnd, nint parameter);
     internal delegate void EventProc(nint hook, uint type, nint hwnd, int objectId, int childId, uint thread, uint time);
     [StructLayout(LayoutKind.Sequential)] internal struct POINT { public int X, Y; }

@@ -82,6 +82,47 @@ internal static class Smoke
             var legacy = Settings.Load(legacyPath);
             Check(legacy.Layout == LayoutMode.SideBySide && legacy.AnimationMs == 180 && legacy.Gap == 22,
                 "existing preferences migrate without changing the original layout", checks);
+            settings.Layout = LayoutMode.SlideOnly;
+            manager.PreferencesChanged();
+            await Task.Delay(350);
+            var slideSizes = manager.Tiles.ToDictionary(t => t.Id, t => Native.Bounds((nint)t.Id));
+            var resizeRequests = manager.ResizeRequests;
+            manager.Navigate(-1);
+            bool sizesStable = true;
+            for (int i = 0; i < 8; i++)
+            {
+                await Task.Delay(35);
+                sizesStable &= slideSizes.All(p => SameSizeAndY(Native.Bounds((nint)p.Key), p.Value));
+            }
+            Check(sizesStable, "slide-only navigation preserves real window sizes throughout the animation", checks);
+            Check(manager.ResizeRequests == resizeRequests, "slide-only navigation sends no native resize requests", checks);
+            Check(Centered(Native.Bounds((nint)manager.Focused!.Value), manager.Viewport), "slide-only navigation centers the selected real window", checks);
+            manager.Navigate(1);
+            await Task.Delay(55);
+            var slideBeforeReverse = manager.Tiles.ToDictionary(t => t.Id, t => Native.Bounds((nint)t.Id));
+            manager.Navigate(-1);
+            Check(slideBeforeReverse.All(p => Math.Abs(Native.Bounds((nint)p.Key).X - p.Value.X) < 12),
+                "slide-only direction changes remain continuous", checks);
+            await Task.Delay(350);
+            Check(slideSizes.All(p => SameSizeAndY(Native.Bounds((nint)p.Key), p.Value)) && manager.ResizeRequests == resizeRequests,
+                "rapid slide-only navigation keeps all sizes fixed without resize requests", checks);
+            manager.Focus(centeredOrder[4]);
+            await Task.Delay(350);
+            var explicitWidthBefore = Native.Bounds((nint)manager.Focused!.Value).Width;
+            var requestsBeforePreset = manager.ResizeRequests;
+            manager.CycleWidth();
+            var explicitWidth = Native.Bounds((nint)manager.Focused.Value).Width;
+            Check(explicitWidth > explicitWidthBefore * 1.2, "slide-only width preset applies its new size immediately", checks);
+            bool presetStable = true;
+            for (int i = 0; i < 8; i++)
+            {
+                await Task.Delay(35);
+                presetStable &= Native.Bounds((nint)manager.Focused.Value).Width == explicitWidth;
+            }
+            Check(presetStable && manager.ResizeRequests == requestsBeforePreset + 1,
+                "slide-only width change issues one resize and never animates dimensions", checks);
+            settings.Save(roundtripPath);
+            Check(Settings.Load(roundtripPath).Layout == LayoutMode.SlideOnly, "slide-only preference survives saving and reloading", checks);
             settings.Layout = LayoutMode.SideBySide;
             manager.PreferencesChanged();
             await Task.Delay(350);
@@ -153,6 +194,7 @@ internal static class Smoke
     }
     private static bool Near(Rect a, Rect b) => Math.Abs(a.X - b.X) <= 2 && Math.Abs(a.Y - b.Y) <= 2 && Math.Abs(a.Width - b.Width) <= 2 && Math.Abs(a.Height - b.Height) <= 2;
     private static bool Centered(Rect window, Rect viewport) => Math.Abs(window.X + window.Width / 2 - viewport.X - viewport.Width / 2) <= 2;
+    private static bool SameSizeAndY(Rect a, Rect b) => a.Width == b.Width && a.Height == b.Height && a.Y == b.Y;
     private static bool RegionCleared(nint hwnd)
     {
         var rgn = Native.CreateRectRgn(0, 0, 0, 0);

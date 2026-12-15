@@ -51,7 +51,7 @@
       </Grid.RowDefinitions>
       <DockPanel Margin="0,0,0,24">
         <Border DockPanel.Dock="Right" Background="#24313D" CornerRadius="6" Padding="10,6" VerticalAlignment="Center">
-          <TextBlock Text="0.2 · WINDOWS" FontSize="11" Foreground="{StaticResource Muted}"/>
+          <TextBlock Text="0.3 · WINDOWS" FontSize="11" Foreground="{StaticResource Muted}"/>
         </Border>
         <StackPanel Orientation="Horizontal">
           <Grid Width="42" Height="38" Margin="0,0,12,0">
@@ -87,6 +87,14 @@
                   <Border Width="30" Height="24" Background="#72DBC5" CornerRadius="3" Margin="0,0,5,0"/>
                   <Border Width="13" Height="24" Background="#5B7A88" CornerRadius="3"/>
                   <TextBlock Text="Centered main" FontSize="13" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                </StackPanel>
+              </RadioButton>
+              <RadioButton x:Name="SlideOnlyLayout" GroupName="Layout" Style="{StaticResource LayoutChoice}" Checked="LayoutChanged" AutomationProperties.Name="Slide only layout">
+                <StackPanel Orientation="Horizontal">
+                  <Border Width="9" Height="24" Background="#5B7A88" CornerRadius="3" Margin="0,0,5,0"/>
+                  <Border Width="24" Height="24" Background="#72DBC5" CornerRadius="3" Margin="0,0,5,0"/>
+                  <Border Width="9" Height="24" Background="#5B7A88" CornerRadius="3"/>
+                  <TextBlock Text="Slide only" FontSize="13" Margin="10,0,0,0" VerticalAlignment="Center"/>
                 </StackPanel>
               </RadioButton>
             </StackPanel>

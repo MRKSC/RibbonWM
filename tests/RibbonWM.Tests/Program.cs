@@ -205,7 +205,56 @@ Test("a layout switch during animation starts from the displayed geometry", () =
     Assert(shown.All(p => motion.Sample(300)[p.Key] == p.Value));
     Assert(target.All(p => motion.Sample(600)[p.Key] == p.Value));
 });
-Test("random operations and layout switches preserve focus, identity, and gaps", () =>
+Test("slide only centers focus while translating every window by the same amount", () =>
+{
+    var s = Five(); s.Mode = LayoutMode.SlideOnly; s.Focus(2); s.CycleWidth();
+    var before = s.Layout(viewport);
+    foreach (var id in new long[] { 1, 3, 5, 2, 4 })
+    {
+        s.Focus(id); var after = s.Layout(viewport);
+        var shift = after[id].X - before[id].X;
+        Assert(Near(after[id].X + after[id].Width / 2, viewport.X + viewport.Width / 2));
+        foreach (var tile in s.Tiles)
+        {
+            var a = before[tile.Id]; var b = after[tile.Id];
+            Assert(Near(b.X - a.X, shift));
+            Assert(a.Width == b.Width && a.Height == b.Height && a.Y == b.Y);
+        }
+        before = after;
+    }
+});
+Test("slide only opening, closing, and reordering preserve existing window sizes", () =>
+{
+    var s = Five(); s.Mode = LayoutMode.SlideOnly; s.Focus(3);
+    var before = s.Layout(viewport);
+    s.Insert(6); s.Reorder(-1); s.Remove(2); var after = s.Layout(viewport);
+    Assert(before.Where(p => p.Key != 2).All(p => after[p.Key].Width == p.Value.Width && after[p.Key].Height == p.Value.Height));
+});
+Test("horizontal-only animation keeps all dimensions and vertical positions constant", () =>
+{
+    var s = Five(); s.Mode = LayoutMode.SlideOnly; s.Focus(2);
+    var before = s.Layout(viewport); s.Focus(4); var after = s.Layout(viewport);
+    var m = new Motion(); m.Retarget(after, 0, displayed: before, horizontalOnly: true);
+    foreach (var time in new double[] { 0, 17, 45, 80, 120, 210, 300 })
+        foreach (var (id, rect) in m.Sample(time))
+            Assert(rect.Width == before[id].Width && rect.Height == before[id].Height && rect.Y == before[id].Y);
+    Assert(m.Sample(80)[2].X != before[2].X && m.Sample(80)[2].X != after[2].X);
+});
+Test("explicit size changes in slide only are applied once without resize animation", () =>
+{
+    var m = new Motion();
+    var old = new Rect(30, 50, 500, 700); var next = new Rect(300, 16, 800, 900);
+    m.Retarget(new() { [1] = next }, 10, displayed: new Dictionary<long, Rect> { [1] = old }, horizontalOnly: true);
+    Assert(m.Sample(10)[1].X == old.X);
+    foreach (var time in new double[] { 10, 40, 100, 220 })
+    {
+        var r = m.Sample(time)[1]; Assert(r.Width == next.Width && r.Height == next.Height && r.Y == next.Y);
+    }
+    var shown = m.Sample(80);
+    m.Retarget(new() { [1] = next with { X = -300 } }, 80, displayed: shown, horizontalOnly: true);
+    Assert(m.Sample(80)[1] == shown[1]);
+});
+Test("random operations and all three layouts preserve focus, identity, and gaps", () =>
 {
     var rng = new Random(7103);
     var s = new Strip(); long id = 0;
@@ -219,7 +268,7 @@ Test("random operations and layout switches preserve focus, identity, and gaps",
             case 3: s.CycleWidth(); break;
             case 4: if (s.Tiles.Count > 0) s.Remove(s.Tiles[rng.Next(s.Tiles.Count)].Id); break;
             case 5: if (s.Tiles.Count > 0) s.Focus(s.Tiles[rng.Next(s.Tiles.Count)].Id); break;
-            case 6: s.Mode = s.Mode == LayoutMode.Centered ? LayoutMode.SideBySide : LayoutMode.Centered; break;
+            case 6: s.Mode = (LayoutMode)rng.Next(3); break;
         }
         var p = s.Layout(viewport);
         Assert(s.Tiles.Select(t => t.Id).Distinct().Count() == s.Tiles.Count);

@@ -27,6 +27,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         SideBySideLayout.IsChecked = settings.Layout == LayoutMode.SideBySide;
         CenteredLayout.IsChecked = settings.Layout == LayoutMode.Centered;
+        SlideOnlyLayout.IsChecked = settings.Layout == LayoutMode.SlideOnly;
         Duration.Value = settings.AnimationMs;
         DefaultWidth.SelectedIndex = settings.DefaultWidth < .6 ? 0 : settings.DefaultWidth < .9 ? 1 : 2;
         Gap.SelectedIndex = settings.Gap < 11 ? 0 : settings.Gap < 18 ? 1 : 2;
@@ -69,7 +70,8 @@ public partial class MainWindow : Window
     private void LayoutChanged(object sender, RoutedEventArgs e)
     {
         if (loadingPreferences) return;
-        var selected = CenteredLayout.IsChecked == true ? LayoutMode.Centered : LayoutMode.SideBySide;
+        var selected = SlideOnlyLayout.IsChecked == true ? LayoutMode.SlideOnly :
+            CenteredLayout.IsChecked == true ? LayoutMode.Centered : LayoutMode.SideBySide;
         if (settings.Layout == selected) return;
         settings.Layout = selected;
         manager.PreferencesChanged();
@@ -151,9 +153,13 @@ public partial class MainWindow : Window
         StatusText.Text = manager.Notice;
         SideBySideLayout.IsChecked = settings.Layout == LayoutMode.SideBySide;
         CenteredLayout.IsChecked = settings.Layout == LayoutMode.Centered;
-        LayoutHint.Text = settings.Layout == LayoutMode.Centered
-            ? "The selected window takes the wide center. Its neighbors share the sides."
-            : "Windows keep their widths. The strip slides only when more room is needed.";
+        SlideOnlyLayout.IsChecked = settings.Layout == LayoutMode.SlideOnly;
+        LayoutHint.Text = settings.Layout switch
+        {
+            LayoutMode.Centered => "The selected window takes the wide center. Its neighbors share the sides.",
+            LayoutMode.SlideOnly => "Focus stays centered. Windows slide horizontally at their saved sizes.",
+            _ => "Windows keep their widths. The strip slides only when more room is needed."
+        };
         StartButton.Content = manager.Running ? "Pause & restore" : "Start my windows";
         WindowCount.Text = $"{manager.Count} WINDOW{(manager.Count == 1 ? "" : "S")}";
         tray.Text = manager.Running ? $"RibbonWM · {manager.Count} windows" : "RibbonWM · paused";
