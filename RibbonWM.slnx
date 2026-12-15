@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="src/RibbonWM.Core/RibbonWM.Core.csproj" />
+  <Project Path="src/RibbonWM.App/RibbonWM.App.csproj" />
+  <Project Path="tests/RibbonWM.Tests/RibbonWM.Tests.csproj" />
+</Solution>

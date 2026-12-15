@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyName>RibbonWM</AssemblyName>
+    <Version>0.1.0</Version>
+    <StartupObject>RibbonWM.App.Program</StartupObject>
+  </PropertyGroup>
+  <ItemGroup><ProjectReference Include="../RibbonWM.Core/RibbonWM.Core.csproj" /></ItemGroup>
+</Project>

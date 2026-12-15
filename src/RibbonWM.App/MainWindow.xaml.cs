@@ -1,0 +1,193 @@
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+
+namespace RibbonWM.App;
+
+public partial class MainWindow : Window
+{
+    private readonly WindowManager manager;
+    private readonly Settings settings;
+    private readonly System.Windows.Forms.NotifyIcon tray;
+    private readonly List<Process> samples = [];
+    private readonly DispatcherTimer previewTimer;
+    private bool startingSamples;
+
+    internal MainWindow(WindowManager manager, Settings settings)
+    {
+        this.manager = manager;
+        this.settings = settings;
+        previewTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(33), DispatcherPriority.Background, (_, _) => DrawPreview(), Dispatcher);
+        InitializeComponent();
+        Duration.Value = settings.AnimationMs;
+        DefaultWidth.SelectedIndex = settings.DefaultWidth < .6 ? 0 : settings.DefaultWidth < .9 ? 1 : 2;
+        Gap.SelectedIndex = settings.Gap < 11 ? 0 : settings.Gap < 18 ? 1 : 2;
+        Exclusions.Text = string.Join(", ", settings.ExcludedProcesses);
+        tray = new System.Windows.Forms.NotifyIcon
+        {
+            Text = "RibbonWM · paused", Icon = System.Drawing.SystemIcons.Application, Visible = true
+        };
+        var menu = new System.Windows.Forms.ContextMenuStrip();
+        menu.Items.Add("Show RibbonWM", null, (_, _) => Dispatcher.Invoke(ShowControls));
+        menu.Items.Add("Pause and restore", null, (_, _) => Dispatcher.Invoke(() => manager.Pause()));
+        menu.Items.Add("Exit", null, (_, _) => Dispatcher.Invoke(Close));
+        tray.ContextMenuStrip = menu;
+        tray.DoubleClick += (_, _) => Dispatcher.Invoke(ShowControls);
+        manager.Changed += Refresh;
+        manager.ShowRequested += ShowControls;
+        IsVisibleChanged += (_, _) => { if (IsVisible && manager.Running) previewTimer.Start(); else previewTimer.Stop(); };
+        SourceInitialized += (_, _) => manager.Attach(HwndSource.FromHwnd(new WindowInteropHelper(this).Handle));
+        Closed += (_, _) =>
+        {
+            previewTimer.Stop();
+            manager.Dispose();
+            manager.Changed -= Refresh;
+            tray.Dispose();
+            CloseSamples();
+        };
+        Refresh();
+    }
+
+    private void ShowControls() { Show(); WindowState = WindowState.Normal; Activate(); }
+    private void ToTray(object sender, RoutedEventArgs e) => Hide();
+    private void Previous(object sender, RoutedEventArgs e) => manager.Navigate(-1);
+    private void Next(object sender, RoutedEventArgs e) => manager.Navigate(1);
+    private void ChangeWidth(object sender, RoutedEventArgs e) => manager.CycleWidth();
+    private void PreviewResized(object sender, SizeChangedEventArgs e) { if (manager != null) DrawPreview(); }
+    private void DurationChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    { if (DurationLabel != null) DurationLabel.Text = e.NewValue == 0 ? "Instant" : $"{e.NewValue:0} ms"; }
+
+    private void ToggleSession(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (manager.Running) manager.Pause();
+            else { CloseSamples(); manager.Start(false); }
+        }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Could not start RibbonWM"); }
+    }
+
+    private async void TrySamples(object sender, RoutedEventArgs e) => await StartSamples();
+
+    internal async Task StartSamples()
+    {
+        if (startingSamples) return;
+        startingSamples = true;
+        SampleButton.IsEnabled = false;
+        try
+        {
+            manager.Pause();
+            CloseSamples();
+            manager.Start(true);
+            for (var i = 1; i <= 5; i++)
+            {
+                samples.Add(Program.Spawn("--sample", i.ToString(), Environment.ProcessId.ToString()));
+                await Task.Delay(170);
+            }
+            await Task.Delay(450);
+            ShowControls();
+        }
+        catch (Exception ex)
+        {
+            manager.Pause();
+            MessageBox.Show(this, ex.Message, "Sample windows");
+        }
+        finally { startingSamples = false; SampleButton.IsEnabled = true; }
+    }
+
+    private void CloseSamples()
+    {
+        foreach (var process in samples)
+        {
+            try { if (!process.HasExited) process.CloseMainWindow(); }
+            catch (InvalidOperationException) { }
+            process.Dispose();
+        }
+        samples.Clear();
+    }
+
+    private void SavePreferences(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            settings.AnimationMs = (int)Duration.Value;
+            settings.DefaultWidth = DefaultWidth.SelectedIndex switch { 1 => 2d / 3, 2 => 1d, _ => .5 };
+            settings.Gap = int.Parse((string)((ComboBoxItem)Gap.SelectedItem).Tag);
+            settings.ExcludedProcesses = Exclusions.Text.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                .Select(p => p.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? p[..^4] : p).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            settings.Save(System.IO.Path.Combine(Program.DataDirectory, "settings.json"));
+            manager.PreferencesChanged();
+            StatusText.Text = "Preferences saved. Width changes apply to newly opened windows; W changes the focused window.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { MessageBox.Show(this, "Could not save preferences: " + ex.Message, "RibbonWM"); }
+    }
+
+    private void Refresh()
+    {
+        if (manager.Running && IsVisible) previewTimer.Start(); else previewTimer.Stop();
+        ModeLabel.Text = !manager.Running ? "PAUSED" : manager.Demo ? "SAMPLE MODE" : "FLOWING";
+        StatusText.Text = manager.Notice;
+        StartButton.Content = manager.Running ? "Pause & restore" : "Start my windows";
+        WindowCount.Text = $"{manager.Count} WINDOW{(manager.Count == 1 ? "" : "S")}";
+        tray.Text = manager.Running ? $"RibbonWM · {manager.Count} windows" : "RibbonWM · paused";
+        EmptyLabel.Visibility = manager.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        PreviousButton.IsEnabled = NextButton.IsEnabled = WidthButton.IsEnabled = manager.Count > 0;
+        WindowList.Children.Clear();
+        foreach (var tile in manager.Tiles)
+        {
+            var title = Native.Title((nint)tile.Id);
+            var button = new Button
+            {
+                Content = new TextBlock { Text = title, TextTrimming = TextTrimming.CharacterEllipsis },
+                HorizontalContentAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 5), Padding = new Thickness(10, 8, 10, 8),
+                Background = Brush(tile.Id == manager.Focused ? "#2A4B49" : "#202C38"),
+                ToolTip = title + (tile.Id == manager.Focused ? " · Focused" : "")
+            };
+            var id = tile.Id;
+            button.Click += (_, _) => manager.Focus(id);
+            WindowList.Children.Add(button);
+        }
+        DrawPreview();
+    }
+
+    private void DrawPreview()
+    {
+        if (Preview == null || Preview.ActualWidth <= 0) return;
+        Preview.Children.Clear();
+        var w = Preview.ActualWidth;
+        var scale = (w * .72) / Math.Max(1, manager.Viewport.Width);
+        if (manager.Count > 0)
+        {
+            var offset = w * .14;
+            foreach (var (id, rect) in manager.CurrentPositions)
+            {
+                var tile = new Border
+                {
+                    Width = Math.Max(8, rect.Width * scale), Height = 62, CornerRadius = new CornerRadius(5),
+                    Background = Brush(id == manager.Focused ? "#407B70" : "#283D4B"),
+                    BorderBrush = Brush(id == manager.Focused ? "#72DBC5" : "#425C6B"), BorderThickness = new Thickness(1)
+                };
+                Canvas.SetLeft(tile, offset + (rect.X - manager.Viewport.X) * scale);
+                Canvas.SetTop(tile, 22);
+                Preview.Children.Add(tile);
+            }
+        }
+        else
+        {
+            for (int i = 0; i < 5; i++)
+            {
+                var tile = new Border { Width = w * .22, Height = 62, CornerRadius = new CornerRadius(5), Background = Brush(i == 2 ? "#407B70" : "#283D4B") };
+                Canvas.SetLeft(tile, (i - .4) * w * .24); Canvas.SetTop(tile, 22); Preview.Children.Add(tile);
+            }
+        }
+        var screen = new Rectangle { Width = w * .72, Height = 82, RadiusX = 7, RadiusY = 7, Stroke = Brush("#72DBC5"), StrokeThickness = 1.5, IsHitTestVisible = false };
+        Canvas.SetLeft(screen, w * .14); Canvas.SetTop(screen, 11); Preview.Children.Add(screen);
+    }
+
+    internal static SolidColorBrush Brush(string color) => new((Color)ColorConverter.ConvertFromString(color));
+}
